@@ -111,3 +111,12 @@ add_subdirectory(src/ORM/db/migration)
 
 # ── SQLite connector ──────────────────────────────────────────────────────
 add_subdirectory(src/ORM/db/connectors/SQLiteDB)
+
+# ── Optional OpenSSL 3+ crypto target for Layers 3 and 4 ──────────────────
+option(ORM_ENABLE_CRYPTO "Build orm::security_crypto (requires OpenSSL 3+ libcrypto)" OFF)
+if(ORM_ENABLE_CRYPTO OR ORM_ENABLE_SECURITY)
+    find_package(OpenSSL REQUIRED)
+    add_library(orm_security_crypto INTERFACE)
+    add_library(orm::security_crypto ALIAS orm_security_crypto)
+    target_link_libraries(orm_security_crypto INTERFACE orm::orm OpenSSL::Crypto)
+endif()

@@ -1,0 +1,9 @@
+backend: mongodb
+server: MongoDB 7.0.37
+mode: pairwise_blind_oracle
+applicable pairs: 2
+naive compromised: 2
+orm compromised: 0
+
+naive COMPROMISED_BLIND_BOOL: 2
+orm   NO_EFFECT: 2

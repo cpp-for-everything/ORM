@@ -1,0 +1,8 @@
+case:     37_rbac_delete_denied
+expected: fail
+result:   rejected
+regex:    lacks operation permission
+verdict:  TRUE
+compiler: GNU 13.3.0
+
+<repo>/lib/include/ORM/security/access_control.hpp:365:23: error: static assertion failed: orm::security: principal lacks operation permission on entity (DELETE)

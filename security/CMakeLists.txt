@@ -23,6 +23,9 @@ file(MAKE_DIRECTORY "${ORM_SEC_EVIDENCE}/compile/${CMAKE_CXX_COMPILER_ID}")
 # ── 1. negative compilation tests ────────────────────────────────────────────
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     set(_orm_sec_inc "${PROJECT_SOURCE_DIR}/lib/include|${boost_pfr_SOURCE_DIR}/include")
+    if(DEFINED OPENSSL_INCLUDE_DIR AND OPENSSL_INCLUDE_DIR)
+        string(APPEND _orm_sec_inc "|${OPENSSL_INCLUDE_DIR}")
+    endif()
 
     function(orm_compile_check name expect regex)
         add_test(NAME security.compile.${name}
@@ -83,6 +86,29 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     orm_compile_check(30_control_migration_declared pass "")
     orm_compile_check(28_migration_runtime_column   fail "no matching function for call to.*entity_meta_of")
     orm_compile_check(29_migration_no_ddl_path      fail "no DDL path")
+
+    # Literal-binding comparative study (isolated prototype).
+    orm_compile_check(31_literal_study_runtime_string fail "not a constant expression|cannot be used in a constant|not usable in a constant|no matching function")
+
+    # Layer 2: RBAC, sensitivity clearance, and tenant isolation.
+    orm_compile_check(32_control_secure_db_allowed     pass "")
+    orm_compile_check(33_rbac_pii_projection_denied    fail "lacks clearance")
+    orm_compile_check(34_rbac_secret_where_probe_denied fail "lacks clearance")
+    orm_compile_check(35_rbac_order_by_pii_denied      fail "lacks clearance")
+    orm_compile_check(36_rbac_update_denied            fail "lacks operation permission")
+    orm_compile_check(37_rbac_delete_denied            fail "lacks operation permission")
+    orm_compile_check(38_tenant_manual_override_denied fail "tenant column is managed")
+    orm_compile_check(39_secure_db_no_raw_escape       fail "no member named|has no member|private")
+
+    # Layer 3: encrypted<T> and blind_index<T> predicate gating.
+    if(TARGET orm::security_crypto)
+        orm_compile_check(40_control_crypto_blind_index     pass "")
+        orm_compile_check(41_crypto_eq_on_encrypted_denied  fail "encrypted<T> column cannot be queried")
+        orm_compile_check(42_crypto_range_on_encrypted_denied fail "encrypted<T> column cannot be queried")
+        orm_compile_check(43_crypto_like_on_encrypted_denied fail "encrypted<T> column cannot be queried")
+        orm_compile_check(44_crypto_order_by_encrypted_denied fail "encrypted<T> column cannot be queried")
+        orm_compile_check(45_crypto_range_on_blind_index_denied fail "blind_index<T> supports only equality")
+    endif()
 else()
     message(STATUS "ORM security: negative compilation tests need GCC or Clang, skipped for ${CMAKE_CXX_COMPILER_ID}.")
 endif()
@@ -97,7 +123,8 @@ function(orm_migration_differential name target labels)
             "${CMAKE_CURRENT_SOURCE_DIR}/corpus/payloads.csv"
             "${CMAKE_CURRENT_SOURCE_DIR}/corpus/identifier_cases.csv"
             "${ORM_SEC_EVIDENCE}/migration_${name}.csv"
-            "${ORM_SEC_EVIDENCE}/migration_${name}_summary.txt")
+            "${ORM_SEC_EVIDENCE}/migration_${name}_summary.txt"
+            "${CMAKE_CURRENT_SOURCE_DIR}/corpus/identifier_corpus.csv")
     set_tests_properties(security.migration.differential.${name} PROPERTIES
         LABELS "security;migration;differential;${labels}"
         RESOURCE_LOCK "${name}_server"
@@ -134,8 +161,82 @@ if(TARGET orm::sqlite)
     set_tests_properties(security.differential.sqlite PROPERTIES LABELS "security;sqlite;differential")
 
     orm_migration_differential(sqlite orm::sqlite sqlite)
+
+    add_executable(security_blind_multishape_sqlite runtime/test_blind_multishape_sqlite.cpp)
+    target_link_libraries(security_blind_multishape_sqlite PRIVATE orm::sqlite)
+    add_test(NAME security.blind_multishape.sqlite
+        COMMAND security_blind_multishape_sqlite
+            "${CMAKE_CURRENT_SOURCE_DIR}/corpus/blind_pairs.csv"
+            "${ORM_SEC_EVIDENCE}/blind_sqlite.csv"
+            "${ORM_SEC_EVIDENCE}/blind_sqlite_summary.txt"
+            "${CMAKE_CURRENT_SOURCE_DIR}/corpus/payloads.csv"
+            "${ORM_SEC_EVIDENCE}/multishape_sqlite.csv"
+            "${ORM_SEC_EVIDENCE}/multishape_sqlite_summary.txt")
+    set_tests_properties(security.blind_multishape.sqlite PROPERTIES LABELS "security;sqlite;blind;multishape")
+
+    add_executable(security_literal_binding_study probes/literal_binding_study.cpp)
+    target_link_libraries(security_literal_binding_study PRIVATE orm::sqlite)
+    add_test(NAME security.study.literal_binding
+        COMMAND security_literal_binding_study
+            "${ORM_SEC_EVIDENCE}/literal_binding_study.txt")
+    set_tests_properties(security.study.literal_binding PROPERTIES LABELS "security;sqlite;study")
+
+    add_executable(security_access_control_sqlite runtime/test_access_control_sqlite.cpp)
+    target_link_libraries(security_access_control_sqlite PRIVATE orm::sqlite GTest::gtest_main)
+    gtest_discover_tests(security_access_control_sqlite
+        TEST_PREFIX "security.rbac."
+        PROPERTIES LABELS "security;sqlite;rbac")
+
+    if(TARGET orm::security_crypto)
+        add_executable(security_crypto_sqlite runtime/test_crypto_sqlite.cpp)
+        target_link_libraries(security_crypto_sqlite PRIVATE orm::sqlite orm::security_crypto GTest::gtest_main)
+        gtest_discover_tests(security_crypto_sqlite
+            TEST_PREFIX "security.crypto."
+            PROPERTIES LABELS "security;sqlite;crypto")
+
+        add_executable(security_hardened_e2e_sqlite runtime/test_hardened_e2e_sqlite.cpp)
+        target_link_libraries(security_hardened_e2e_sqlite PRIVATE orm::sqlite orm::security_crypto GTest::gtest_main)
+        gtest_discover_tests(security_hardened_e2e_sqlite
+            TEST_PREFIX "security.hardened."
+            PROPERTIES LABELS "security;sqlite;hardened")
+    endif()
 else()
     message(STATUS "ORM security: runtime tests need ORM_ENABLE_SQLITE=ON, skipped.")
+endif()
+
+# ── 2b. Layer 4 audit verifier CLI + tamper tests + fuzz targets ─────────────
+if(TARGET orm::security_crypto)
+    add_executable(orm_audit_verify tools/orm_audit_verify.cpp)
+    target_link_libraries(orm_audit_verify PRIVATE orm::security_crypto)
+
+    add_executable(security_audit_tamper runtime/test_audit_tamper.cpp)
+    target_link_libraries(security_audit_tamper PRIVATE orm::security_crypto GTest::gtest_main)
+    gtest_discover_tests(security_audit_tamper
+        TEST_PREFIX "security.audit."
+        PROPERTIES LABELS "security;audit")
+
+    # Deterministic fuzz seed replay (always runs in ctest).
+    add_executable(security_fuzz_replay
+        fuzz/fuzz_replay.cpp
+        fuzz/fuzz_ddl_allowlist.cpp
+        fuzz/fuzz_aead_envelope.cpp
+        fuzz/fuzz_audit_verifier.cpp)
+    set_source_files_properties(fuzz/fuzz_ddl_allowlist.cpp PROPERTIES COMPILE_DEFINITIONS LLVMFuzzerTestOneInput=fuzz_ddl_entry)
+    set_source_files_properties(fuzz/fuzz_aead_envelope.cpp PROPERTIES COMPILE_DEFINITIONS LLVMFuzzerTestOneInput=fuzz_aead_entry)
+    set_source_files_properties(fuzz/fuzz_audit_verifier.cpp PROPERTIES COMPILE_DEFINITIONS LLVMFuzzerTestOneInput=fuzz_audit_entry)
+    target_link_libraries(security_fuzz_replay PRIVATE orm::security_crypto)
+    add_test(NAME security.fuzz.replay COMMAND security_fuzz_replay)
+    set_tests_properties(security.fuzz.replay PROPERTIES LABELS "security;fuzz")
+
+    option(ORM_ENABLE_FUZZING "Build libFuzzer targets (Clang with libFuzzer required)" OFF)
+    if(ORM_ENABLE_FUZZING)
+        foreach(_ft ddl_allowlist aead_envelope audit_verifier)
+            add_executable(fuzz_${_ft} fuzz/fuzz_${_ft}.cpp)
+            target_link_libraries(fuzz_${_ft} PRIVATE orm::security_crypto)
+            target_compile_options(fuzz_${_ft} PRIVATE -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -g)
+            target_link_options(fuzz_${_ft} PRIVATE -fsanitize=fuzzer,address,undefined)
+        endforeach()
+    endif()
 endif()
 
 # ── 3. differential tests against live servers ───────────────────────────────
@@ -166,6 +267,18 @@ endforeach()
 foreach(_b postgresql mysql)
     if(TARGET orm::${_b}_live)
         orm_migration_differential(${_b} orm::${_b}_live "${_b};server")
+    endif()
+endforeach()
+
+foreach(_b postgresql mongodb)
+    if(TARGET orm::${_b}_live AND TARGET orm::security_crypto)
+        add_executable(security_layers_${_b} runtime/test_layers_${_b}.cpp)
+        target_link_libraries(security_layers_${_b} PRIVATE orm::${_b}_live orm::security_crypto)
+        add_test(NAME security.layers.${_b} COMMAND security_layers_${_b})
+        set_tests_properties(security.layers.${_b} PROPERTIES
+            LABELS "security;${_b};layers;server"
+            RESOURCE_LOCK "${_b}_server"
+            TIMEOUT 180)
     endif()
 endforeach()
 

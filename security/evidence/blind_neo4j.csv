@@ -1,0 +1,3 @@
+id,dialect,technique,source_id,naive_true_rows,naive_false_rows,naive_delta_ms,naive_outcome,orm_true_rows,orm_false_rows,orm_delta_ms,orm_outcome
+BLIND-NEO4J-001,cypher,blind-boolean,constructed_from_exploitnotes,0,0,6,NO_EFFECT,0,0,1,NO_EFFECT
+BLIND-NEO4J-002,cypher,blind-boolean,constructed_from_exploitnotes,0,0,1,NO_EFFECT,0,0,1,NO_EFFECT

@@ -125,6 +125,7 @@ namespace orm {
         {
             if (op == "==") return "=";
             if (op == "!=") return "!=";
+            if (op == "&&") return "AND";
             return std::string(op);
         }
 

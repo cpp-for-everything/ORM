@@ -1,5 +1,5 @@
 backend: postgresql
-server: PostgreSQL 15.19 (Debian 15.19-1.pgdg13+2)
+server: PostgreSQL 15.18 (Debian 15.18-1.pgdg13+1)
 naive path: string concatenation, simple query protocol (PQsendQuery), stacked statements allowed
 control (benign lookup of apple): naive rows 1, library rows 1, list rows 1
 applicable payloads: 22

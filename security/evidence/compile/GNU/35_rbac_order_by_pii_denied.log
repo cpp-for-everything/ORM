@@ -1,0 +1,8 @@
+case:     35_rbac_order_by_pii_denied
+expected: fail
+result:   rejected
+regex:    lacks clearance
+verdict:  TRUE
+compiler: GNU 13.3.0
+
+<repo>/lib/include/ORM/security/access_control.hpp:339:110: error: static assertion failed: orm::security: principal lacks clearance for column sensitivity

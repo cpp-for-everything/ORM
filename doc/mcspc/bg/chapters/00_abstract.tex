@@ -44,8 +44,15 @@ MongoDB, Redis и Neo4j. При Cassandra той не е компрометир�
 
 Приносите на работата са аргумент за предотвратяване на инжекциите чрез
 конструиране по време на компилация, разширен извън SQL; възпроизводим набор за
-оценка с корпус с посочени източници; открит и затворен пропуск в гаранцията; и
-определена граница на гаранцията при списъци и операции по схемата.
+оценка с корпус с посочени източници; открити и затворени дефекти в гаранцията
+(непривързани литерали, приоритет на \code{OR} при изолация по наемател и
+изрични \code{JOIN} клаузи при SQLite); граница на гаранцията при списъци и
+миграции; както и четирислойна защита в дълбочина (\code{hardened\_db}),
+включваща контрол на достъпа и изолация по наемател, клиентско
+\textit{AES-256-GCM} шифриране с \textit{AAD} и \textit{HKDF} слепи индекси, и
+устойчив на подправяне одитен дневник с \textit{Ed25519} и офлайн проверител,
+проверена със 104 теста, над 21 милиона изпълнения с \textit{libFuzzer} и
+аблационни измервания.
 
 \bigskip
 \noindent\textbf{Ключови думи:} инжекционни атаки, предотвратяване на
@@ -94,8 +101,15 @@ in 14 of 368 runs, all by constructed inputs, and the library in none.
 
 The contributions are an argument for preventing injection by compile-time
 construction, extended beyond SQL; a reproducible evaluation suite with a sourced
-corpus; a gap in the guarantee, found and closed; and the boundary of the guarantee
-for lists and schema operations, located and measured.
+corpus; defects found and closed (unbound literals, SQL \code{OR} precedence in
+tenant scoping, and dropped explicit \code{JOIN} clauses on SQLite); the
+boundary of the guarantee for lists and schema operations; and a four-layer
+defense-in-depth facade (\code{hardened\_db}) adding compile-time/runtime RBAC
+and tenant isolation, client-side \textit{AES-256-GCM} encryption with
+\textit{AAD} and \textit{HKDF} blind indexes, and a tamper-evident
+\textit{Ed25519}-signed forensic audit ledger with an offline verifier,
+evaluated with 104 tests, over 21 million \textit{libFuzzer} executions, and
+ablation benchmarks.
 
 \bigskip
 \noindent\textbf{Keywords:} injection attacks, cybercrime prevention, secure by

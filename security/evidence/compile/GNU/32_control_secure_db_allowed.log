@@ -1,0 +1,7 @@
+case:     32_control_secure_db_allowed
+expected: pass
+result:   compiled
+regex:    
+verdict:  TRUE
+compiler: GNU 13.3.0
+

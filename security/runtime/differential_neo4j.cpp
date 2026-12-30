@@ -239,7 +239,35 @@ int main(int argc, char** argv)
         b.library_list = [&](const std::string& p) {
             return run_query(admin.conn_, db, list, std::vector<std::string>{p});
         };
-        return run_differential(argc, argv, b);
+        const int rc = run_differential(argc, argv, b);
+        if (rc != 0) return rc;
+
+        const std::string blind_path = sibling_file(argv[1], "blind_pairs.csv");
+        if (file_exists(blind_path))
+        {
+            BlindBackend bb;
+            bb.name = "neo4j";
+            bb.server = b.server;
+            bb.applies = [](const BlindPair& p) { return p.dialect == "cypher"; };
+            bb.naive = [&](const std::string& p) -> TimedRun {
+                const std::string cypher = "MATCH (n:sec_items) WHERE n.name = '" + p + "' RETURN n.id, n.name";
+                const Stopwatch sw;
+                Run r = run_one(admin.conn_, connect, cypher);
+                return {r, sw.ms()};
+            };
+            bb.library = [&](const std::string& p) -> TimedRun {
+                const Stopwatch sw;
+                Run r = run_query(admin.conn_, db, scalar, p);
+                return {r, sw.ms()};
+            };
+            if (run_blind_differential(
+                    blind_path,
+                    sibling_file(argv[2], "blind_neo4j.csv"),
+                    sibling_file(argv[3], "blind_neo4j_summary.txt"),
+                    bb) != 0)
+                return 1;
+        }
+        return 0;
     }
     catch (const std::exception& e)
     {

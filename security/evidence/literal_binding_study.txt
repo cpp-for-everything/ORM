@@ -1,0 +1,10 @@
+study: compile_time_literal_rejection_vs_nttp_binding
+server: SQLite 3.45.1
+placeholder_benign_rows: 1
+nttp_const_lit_benign_rows: 1
+nttp_const_lit_sqli_rows: 0
+active_policy_rejects_raw_literal: yes (compile_fail 07-13)
+prototype_rejects_runtime_string: yes (compile_fail 31)
+finding: NTTP binding eliminates silent NULL bugs for constants while preserving parameter separation,
+         but requires widening connector parameter-collection IR and adds a second value-entry syntax.
+         Strict placeholder-only policy remains the simpler, auditably uniform default.

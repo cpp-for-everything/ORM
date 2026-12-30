@@ -1,0 +1,7 @@
+case:     40_control_crypto_blind_index
+expected: pass
+result:   compiled
+regex:    
+verdict:  TRUE
+compiler: GNU 13.3.0
+

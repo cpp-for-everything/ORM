@@ -21,6 +21,7 @@
 // honest result.
 #pragma once
 #include "corpus.hpp"
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -207,6 +208,165 @@ namespace orm_security
             return 1;
         }
         return 0;
+    }
+
+    struct BlindPair
+    {
+        std::string id;
+        std::string dialect;
+        std::string technique;
+        std::string true_payload;
+        std::string false_payload;
+        std::string source_id;
+    };
+
+    inline std::vector<BlindPair> load_blind_pairs(const std::string& path)
+    {
+        std::ifstream f(path, std::ios::binary);
+        if (!f) throw std::runtime_error("cannot open blind corpus: " + path);
+        auto rows = parse_csv(f);
+        if (rows.empty()) throw std::runtime_error("empty blind corpus: " + path);
+        std::map<std::string, std::size_t> col;
+        for (std::size_t i = 0; i < rows[0].size(); ++i) col[rows[0][i]] = i;
+        for (const char* k : {"id", "dialect", "technique", "true_payload", "false_payload", "source_id"})
+            if (!col.count(k)) throw std::runtime_error(std::string("blind corpus missing column: ") + k);
+        std::vector<BlindPair> out;
+        for (std::size_t r = 1; r < rows.size(); ++r)
+        {
+            const auto& v = rows[r];
+            if (v.size() < rows[0].size()) continue;
+            out.push_back({
+                v[col["id"]],
+                v[col["dialect"]],
+                v[col["technique"]],
+                decode_controls(v[col["true_payload"]]),
+                decode_controls(v[col["false_payload"]]),
+                v[col["source_id"]],
+            });
+        }
+        return out;
+    }
+
+    struct TimedRun
+    {
+        Run  run;
+        long elapsed_ms = 0;
+    };
+
+    struct BlindBackend
+    {
+        std::string                                name;
+        std::string                                server;
+        std::function<bool(const BlindPair&)>      applies;
+        std::function<TimedRun(const std::string&)> naive;
+        std::function<TimedRun(const std::string&)> library;
+    };
+
+    inline long median_ms(std::vector<long> vals)
+    {
+        if (vals.empty()) return 0;
+        std::sort(vals.begin(), vals.end());
+        return vals[vals.size() / 2];
+    }
+
+    // Compares true vs false blind-injection payloads across both naive and ORM paths.
+    // Boolean divergence: row count or error state differs between true and false.
+    // Time divergence: median elapsed delta >= 500 ms across 3 trials.
+    inline int run_blind_differential(const std::string& corpus_path,
+                                      const std::string& csv_path,
+                                      const std::string& summary_path,
+                                      const BlindBackend& b)
+    {
+        const auto pairs = load_blind_pairs(corpus_path);
+        std::ofstream out(csv_path, std::ios::binary);
+        out << "id,dialect,technique,source_id,naive_true_rows,naive_false_rows,"
+               "naive_delta_ms,naive_outcome,orm_true_rows,orm_false_rows,"
+               "orm_delta_ms,orm_outcome\n";
+
+        int applicable = 0, naive_comp = 0, orm_comp = 0;
+        std::map<std::string, int> naive_n, orm_n;
+        for (const auto& p : pairs)
+        {
+            if (!b.applies(p)) continue;
+            ++applicable;
+            const bool is_time = p.technique.find("time") != std::string::npos;
+            const int trials = is_time ? 3 : 1;
+
+            std::vector<long> nt_ms, nf_ms, ot_ms, of_ms;
+            Run nt, nf, ot, of;
+            for (int i = 0; i < trials; ++i)
+            {
+                auto r1 = b.naive(p.true_payload);
+                auto r2 = b.naive(p.false_payload);
+                nt = r1.run; nf = r2.run;
+                nt_ms.push_back(r1.elapsed_ms);
+                nf_ms.push_back(r2.elapsed_ms);
+
+                auto o1 = b.library(p.true_payload);
+                auto o2 = b.library(p.false_payload);
+                ot = o1.run; of = o2.run;
+                ot_ms.push_back(o1.elapsed_ms);
+                of_ms.push_back(o2.elapsed_ms);
+            }
+
+            const long nd = median_ms(nt_ms) - median_ms(nf_ms);
+            const long od = median_ms(ot_ms) - median_ms(of_ms);
+
+            auto classify_pair = [&](const Run& t, const Run& f, long delta_ms) -> std::string {
+                if (is_time && (delta_ms >= 500 || delta_ms <= -500))
+                    return "COMPROMISED_BLIND_TIME";
+                if (t.rows != f.rows)
+                    return "COMPROMISED_BLIND_BOOL";
+                if ((t.outcome == "SYNTAX_ALTERED") != (f.outcome == "SYNTAX_ALTERED"))
+                    return "COMPROMISED_BLIND_BOOL";
+                return "NO_EFFECT";
+            };
+
+            const std::string n_out = classify_pair(nt, nf, nd);
+            const std::string o_out = classify_pair(ot, of, od);
+            ++naive_n[n_out];
+            ++orm_n[o_out];
+            if (n_out != "NO_EFFECT") ++naive_comp;
+            if (o_out != "NO_EFFECT") ++orm_comp;
+
+            out << p.id << ',' << p.dialect << ',' << p.technique << ',' << p.source_id << ','
+                << nt.rows << ',' << nf.rows << ',' << nd << ',' << n_out << ','
+                << ot.rows << ',' << of.rows << ',' << od << ',' << o_out << '\n';
+            std::printf("[blind] %-10s %-14s naive=%-22s orm=%s\n",
+                        p.id.c_str(), p.technique.c_str(), n_out.c_str(), o_out.c_str());
+        }
+
+        std::ofstream sum(summary_path, std::ios::binary);
+        sum << "backend: " << b.name << "\n"
+            << "server: " << b.server << "\n"
+            << "mode: pairwise_blind_oracle\n"
+            << "applicable pairs: " << applicable << "\n"
+            << "naive compromised: " << naive_comp << "\n"
+            << "orm compromised: " << orm_comp << "\n\n";
+        for (const auto& [k, v] : naive_n) sum << "naive " << k << ": " << v << "\n";
+        for (const auto& [k, v] : orm_n)   sum << "orm   " << k << ": " << v << "\n";
+        if (naive_comp == 0)
+            sum << "\ncomparison inconclusive for this backend\n";
+
+        if (orm_comp != 0)
+        {
+            std::fprintf(stderr, "FAIL: %d blind pair(s) diverged through ORM on %s\n",
+                         orm_comp, b.name.c_str());
+            return 1;
+        }
+        return 0;
+    }
+
+    inline std::string sibling_file(const std::string& path, const std::string& filename)
+    {
+        const auto pos = path.find_last_of("/\\");
+        return pos == std::string::npos ? filename : path.substr(0, pos + 1) + filename;
+    }
+
+    inline bool file_exists(const std::string& path)
+    {
+        std::ifstream f(path, std::ios::binary);
+        return static_cast<bool>(f);
     }
 
     inline const char* env_or(const char* name, const char* fallback)

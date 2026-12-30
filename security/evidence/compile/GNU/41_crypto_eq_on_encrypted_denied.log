@@ -1,0 +1,8 @@
+case:     41_crypto_eq_on_encrypted_denied
+expected: fail
+result:   rejected
+regex:    encrypted<T> column cannot be queried
+verdict:  TRUE
+compiler: GNU 13.3.0
+
+<repo>/lib/include/ORM/security/encrypted_field.hpp:227:93: error: static assertion failed: orm::security: encrypted<T> column cannot be queried or ordered directly

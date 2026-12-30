@@ -1,0 +1,9 @@
+case:     26_list_unsupported_connector
+expected: fail
+result:   rejected
+regex:    does not support IN
+verdict:  TRUE
+compiler: AppleClang 21.0.0.21000503
+
+<repo>/lib/include/ORM/connector/param_check.hpp:375:13: error: static assertion failed due to requirement '!query_has_list_v<orm::select_query<orm::detail::orm_tuple<orm::mem_ptr<&Item::id>>, orm::detail::orm_tuple<>, orm::detail::orm_tuple<orm::Rule<orm::property<std::string, orm::detail::string_literal<5>{"name"}, orm::sensitivity::public_> Item::*, orm::detail::string_literal<3>{"IN"}, orm::PlaceholderList<std::string>>>, orm::detail::orm_tuple<>, orm::detail::orm_tuple<>, orm::detail::orm_tuple<>>> || has_capability<NoListDB, orm::cap::supports_list_placeholder>': orm: this connector does not support IN / NOT IN. It does not declare `using supports_list_placeholder = void
+1 error generated.

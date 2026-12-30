@@ -28,3 +28,13 @@ target_compile_options(bench_async PRIVATE
     $<$<CXX_COMPILER_ID:Clang>:-Wall -Wextra -Wpedantic>
     $<$<CXX_COMPILER_ID:AppleClang>:-Wall -Wextra -Wpedantic>
 )
+
+if(TARGET orm::sqlite AND TARGET orm::security_crypto)
+    add_executable(bench_security_layers bench_security_layers.cpp)
+    target_link_libraries(bench_security_layers PRIVATE orm::sqlite orm::security_crypto)
+    target_compile_options(bench_security_layers PRIVATE
+        $<$<CXX_COMPILER_ID:GNU>:-Wall -Wextra -Wpedantic>
+        $<$<CXX_COMPILER_ID:Clang>:-Wall -Wextra -Wpedantic>
+        $<$<CXX_COMPILER_ID:AppleClang>:-Wall -Wextra -Wpedantic>
+    )
+endif()

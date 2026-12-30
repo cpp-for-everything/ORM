@@ -6,15 +6,28 @@
 
 namespace orm {
 
-    // ── property<CppType, "column_name"> ──────────────────────────────────────
-    // Scalar entity field. Maps a C++ type to a named database column.
+    // ── sensitivity — inline column data-classification tag ───────────────────
+    // Defaults to public_ so every existing two-argument property<T, "col">
+    // stays 100% source-compatible with the B.Eng core.
+    enum class sensitivity : unsigned char
+    {
+        public_  = 0,
+        internal = 1,
+        pii      = 2,
+        secret   = 3
+    };
+
+    // ── property<CppType, "column_name", [sensitivity]> ───────────────────────
+    // Scalar entity field. Maps a C++ type to a named database column and
+    // optionally declares its compile-time sensitivity tier for Layer 2 RBAC.
     // On C++26 (ORM_HAS_REFLECTION=1): string arg is optional — inferred from
     //   the field identifier via std::meta::name_v.
     // On PFR path (ORM_HAS_REFLECTION=0): string arg is mandatory.
-    template <typename T, detail::string_literal Name>
+    template <typename T, detail::string_literal Name, sensitivity Sens = sensitivity::public_>
     struct property
     {
         using value_type = T;
+        static constexpr sensitivity column_sensitivity = Sens;
 
         [[nodiscard]] static constexpr std::string_view column_name() noexcept
         {
@@ -49,8 +62,8 @@ namespace orm {
     {
     };
 
-    template <typename T, detail::string_literal N>
-    struct is_property_trait<property<T, N>> : std::true_type
+    template <typename T, detail::string_literal N, sensitivity S>
+    struct is_property_trait<property<T, N, S>> : std::true_type
     {
     };
 

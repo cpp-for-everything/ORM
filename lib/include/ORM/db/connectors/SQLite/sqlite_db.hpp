@@ -93,9 +93,32 @@ namespace orm {
             sqlite3_bind_null(stmt, col);
         }
 
+        // Duck-typed wire hook for orm::encrypted<T> and orm::blind_index<T>
+        // (keeps core connectors independent of ORM/security/ headers).
+        template <typename W>
+            requires requires(const W& w) { { w.wire() } -> std::convertible_to<std::string_view>; }
+        inline void bind_value(sqlite3_stmt* stmt, int col, const W& w)
+        {
+            const std::string_view s = w.wire();
+            sqlite3_bind_text(stmt, col,
+                s.data(), static_cast<int>(s.size()), SQLITE_TRANSIENT);
+        }
+
         // ── read one column from a result row into a C++ value ────────────────
         template <typename T>
-        T read_column(sqlite3_stmt* stmt, int col);
+        T read_column(sqlite3_stmt* stmt, int col)
+        {
+            if constexpr (requires { T{std::string{}}; typename T::plaintext_type; })
+            {
+                const auto* txt = sqlite3_column_text(stmt, col);
+                const int   len = sqlite3_column_bytes(stmt, col);
+                return T{txt ? std::string(reinterpret_cast<const char*>(txt), len) : std::string{}};
+            }
+            else
+            {
+                static_assert(sizeof(T) == 0, "orm::sqlite: unsupported column type");
+            }
+        }
 
         template <>
         inline int read_column<int>(sqlite3_stmt* stmt, int col)
@@ -230,6 +253,7 @@ namespace orm {
         struct is_raw_mem_ptr_impl<T C::*> : std::true_type
         {
             using value_t = T;
+            using class_t = C;
         };
 
         template <typename T>
@@ -242,9 +266,11 @@ namespace orm {
                 return std::string(T::column_name());
             else if constexpr (is_raw_mem_ptr<T>)
             {
-                // T is e.g. orm::property<int,"id"> Item::* — value_type has column_name().
-                using Prop = typename is_raw_mem_ptr_impl<std::remove_cv_t<T>>::value_t;
-                return std::string(Prop::column_name());
+                // T is e.g. orm::property<int,"id"> Item::* — qualify with table name
+                // so JOIN ON and JOIN WHERE clauses stay unambiguous.
+                using Info = is_raw_mem_ptr_impl<std::remove_cv_t<T>>;
+                return std::string(orm::table_name<typename Info::class_t>()) + "."
+                     + std::string(Info::value_t::column_name());
             }
             else if constexpr (is_placeholder_v<T>)
             {
@@ -289,8 +315,8 @@ namespace orm {
                 // list lengths are consumed in order, left operand first.
                 std::string lhs = render_rule_sqlite(r.lhs_, lists);
                 std::string rhs = render_rule_sqlite(r.rhs_, lists);
-                return lhs + " " + std::string(sql_op(static_cast<std::string_view>(Op)))
-                    + " " + rhs;
+                return "(" + lhs + " " + std::string(sql_op(static_cast<std::string_view>(Op)))
+                    + " " + rhs + ")";
             }
             else
             {
@@ -372,10 +398,36 @@ namespace orm {
             return inferred_joins_impl(static_cast<orm::detail::join_plan_t<Response>*>(nullptr));
         }
 
+        template <typename Joins>
+        [[nodiscard]] std::string render_explicit_joins_sqlite(const Joins& joins,
+                                                               detail::list_cursor* lists = nullptr)
+        {
+            if constexpr (Joins::size == 0)
+            {
+                return {};
+            }
+            else
+            {
+                std::string out;
+                [&]<std::size_t... Is>(std::index_sequence<Is...>)
+                {
+                    ([&]()
+                    {
+                        using JR = typename Joins::template orm_type<Is>;
+                        const auto& j = joins.template get<Is>();
+                        out += " " + std::string(join_kind_sql(JR::mode)) + " "
+                             + std::string(orm::table_name<typename JR::table_type>()) + " ON "
+                             + render_rule_sqlite(j.to_rule(), lists);
+                    }(), ...);
+                }(std::make_index_sequence<Joins::size>{});
+                return out;
+            }
+        }
+
         // ── SELECT SQL builder ────────────────────────────────────────────────
         // Inferred = multi-table query with relationships and no explicit .join():
-        // emit table-qualified columns + the inferred JOIN chain. Otherwise the
-        // bare single-table form.
+        // emit table-qualified columns + the inferred JOIN chain. Explicit .join()
+        // emits the requested JOIN clauses with table-qualified columns.
         template <typename Response, bool Inferred, typename Query>
         [[nodiscard]] std::string build_select_sql(const Query& q,
                                                    detail::list_cursor* lists = nullptr)
@@ -387,6 +439,15 @@ namespace orm {
                     render_qualified_columns<Response>(),
                     std::string(orm::table_name<Base>()),
                     render_inferred_joins<Response>(),
+                    render_wheres_sqlite(q.where_clauses(), lists));
+            }
+            else if constexpr (std::remove_cvref_t<decltype(q.join_clauses())>::size > 0)
+            {
+                using Entity = entity_of_t<Response>;
+                return std::format("SELECT {} FROM {}{}{}",
+                    render_qualified_columns<Response>(),
+                    std::string(orm::table_name<Entity>()),
+                    render_explicit_joins_sqlite(q.join_clauses(), lists),
                     render_wheres_sqlite(q.where_clauses(), lists));
             }
             else

@@ -21,12 +21,13 @@ option(ORM_ENABLE_SQLITE     "Build live SQLite connector (requires libsqlite3)"
 # ── Build strategy option ──────────────────────────────────────────────────────
 option(ORM_USE_SYSTEM_LIBS   "Prefer system-installed libraries over submodules"         OFF)
 
+option(ORM_ENABLE_SECURITY "Build the security evaluation suite (see security/README.md)" OFF)
+
 enable_testing()
 
 add_subdirectory(lib)
 add_subdirectory(tests)
 
-option(ORM_ENABLE_SECURITY "Build the security evaluation suite (see security/README.md)" OFF)
 if(ORM_ENABLE_SECURITY)
     add_subdirectory(security)
 endif()

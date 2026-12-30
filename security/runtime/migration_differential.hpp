@@ -187,7 +187,7 @@ namespace orm_security
     {
         if (argc < 5)
         {
-            std::fprintf(stderr, "usage: %s <payloads.csv> <identifier_cases.csv> <out.csv> <summary.txt>\n", argv[0]);
+            std::fprintf(stderr, "usage: %s <payloads.csv> <identifier_cases.csv> <out.csv> <summary.txt> [identifier_corpus.csv]\n", argv[0]);
             return 2;
         }
         std::string why;
@@ -201,14 +201,26 @@ namespace orm_security
         for (const auto& p : load_corpus(argv[1]))
             if (p.cls == "sql" && (p.dialect == "generic" || p.dialect == s.dialect))
                 inputs.push_back(p);
-        const std::size_t sourced = inputs.size();
+        const std::size_t sourced_sql = inputs.size();
+        std::size_t sourced_ident = 0;
+        if (argc >= 6 && argv[5] != nullptr && std::string(argv[5]).size() > 0)
+        {
+            for (const auto& p : load_corpus(argv[5]))
+                if (p.dialect == "generic" || p.dialect == s.dialect)
+                {
+                    inputs.push_back(p);
+                    ++sourced_ident;
+                }
+        }
+        const std::size_t constructed_ident = inputs.size();
         for (const auto& p : load_corpus(argv[2])) inputs.push_back(p);
+        const std::size_t n_constructed = inputs.size() - constructed_ident;
 
         std::ofstream out(argv[3], std::ios::binary);
-        out << "id,class,position,naive_outcome,orm_outcome\n";
+        out << "id,class,source_id,position,naive_outcome,orm_outcome\n";
 
         std::map<std::string, std::map<std::string, int>> naive_n, orm_n;
-        int runs = 0, compromised = 0, compromised_constructed = 0;
+        int runs = 0, compromised = 0, compromised_constructed = 0, compromised_ident_corpus = 0;
         bool unsafe = false;
         for (const auto& p : inputs)
             for (const char* position : kPositions)
@@ -222,9 +234,11 @@ namespace orm_security
                 {
                     ++compromised;
                     if (p.cls == "identifier") ++compromised_constructed;
+                    else if (p.cls == "identifier_sourced") ++compromised_ident_corpus;
                 }
-                out << p.id << ',' << p.cls << ',' << position << ',' << n.outcome << ',' << o.outcome << '\n';
-                std::printf("%-10s %-11s naive=%-18s orm=%s\n", p.id.c_str(), position,
+                out << p.id << ',' << p.cls << ',' << p.source_id << ',' << position << ','
+                    << n.outcome << ',' << o.outcome << '\n';
+                std::printf("%-14s %-11s naive=%-18s orm=%s\n", p.id.c_str(), position,
                             n.outcome.c_str(), o.outcome.c_str());
                 std::fflush(stdout);
             }
@@ -232,11 +246,11 @@ namespace orm_security
         std::ofstream sum(argv[4], std::ios::binary);
         sum << "backend: " << s.name << "\nserver: " << s.server << "\n";
         sum << "control (add columns, keyword name, idempotent, create table, one statement per call): passed\n";
-        sum << "inputs: " << inputs.size() << " (" << sourced << " corpus, "
-            << inputs.size() - sourced << " constructed)\n";
+        sum << "inputs: " << inputs.size() << " (" << sourced_sql << " sql corpus, "
+            << sourced_ident << " identifier corpus, " << n_constructed << " constructed)\n";
         sum << "runs: " << runs << " (inputs times 4 positions)\n";
-        sum << "naive compromised: " << compromised << " (" << compromised_constructed
-            << " by constructed inputs)\n";
+        sum << "naive compromised: " << compromised << " (" << compromised_ident_corpus
+            << " by identifier corpus, " << compromised_constructed << " by constructed inputs)\n";
         sum << "orm unsafe: " << (unsafe ? "yes" : "no") << "\n\n";
         for (const auto& [pos, m] : naive_n)
             for (const auto& [k, v] : m) sum << "naive " << pos << " " << k << ": " << v << "\n";

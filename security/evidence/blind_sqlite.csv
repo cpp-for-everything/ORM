@@ -1,0 +1,6 @@
+id,dialect,technique,source_id,naive_true_rows,naive_false_rows,naive_delta_ms,naive_outcome,orm_true_rows,orm_false_rows,orm_delta_ms,orm_outcome
+BLIND-SQL-001,generic,blind-boolean,portswigger_sqli_blind,1,0,0,COMPROMISED_BLIND_BOOL,0,0,0,NO_EFFECT
+BLIND-SQL-002,generic,blind-boolean,constructed_from_patt_sqli,1,0,0,COMPROMISED_BLIND_BOOL,0,0,0,NO_EFFECT
+BLIND-SQL-003,generic,blind-boolean,constructed_from_owasp_wstg,3,0,0,COMPROMISED_BLIND_BOOL,0,0,0,NO_EFFECT
+BLIND-SQLITE-001,sqlite,blind-boolean,constructed_schema_pair,1,0,0,COMPROMISED_BLIND_BOOL,0,0,0,NO_EFFECT
+BLIND-SQLITE-002,sqlite,blind-boolean,constructed_schema_pair,1,0,0,COMPROMISED_BLIND_BOOL,0,0,0,NO_EFFECT

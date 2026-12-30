@@ -163,6 +163,8 @@ namespace orm {
                 return static_cast<T>(std::stod(s));
             else if constexpr (std::is_integral_v<T>)
                 return static_cast<T>(std::stoll(s));
+            else if constexpr (requires { T{std::string{}}; typename T::plaintext_type; })
+                return T{s};
             else
                 return T{};
         }
@@ -175,6 +177,8 @@ namespace orm {
             else if constexpr (std::is_same_v<D, std::string>) return v;
             else if constexpr (std::is_same_v<D, const char*> || std::is_same_v<D, char*>)
                 return std::string(v);
+            else if constexpr (requires { { v.wire() } -> std::convertible_to<std::string_view>; })
+                return std::string(v.wire());
             else return {};
         }
 

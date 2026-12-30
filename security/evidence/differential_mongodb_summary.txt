@@ -1,5 +1,5 @@
 backend: mongodb
-server: MongoDB 7.0.45
+server: MongoDB 7.0.37
 naive path: filter built by concatenation and parsed with bson_new_from_json, or a $where expression; five constructions, the most severe outcome is kept
 control (benign lookup of apple): naive rows 1, library rows 1, list rows 1
 applicable payloads: 15

@@ -1,0 +1,8 @@
+case:     44_crypto_order_by_encrypted_denied
+expected: fail
+result:   rejected
+regex:    encrypted<T> column cannot be queried
+verdict:  TRUE
+compiler: GNU 13.3.0
+
+<repo>/lib/include/ORM/security/encrypted_field.hpp:228:97: error: static assertion failed: orm::security: encrypted<T> column cannot be queried or ordered directly

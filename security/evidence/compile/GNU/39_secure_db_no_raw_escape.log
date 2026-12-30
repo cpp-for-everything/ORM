@@ -1,0 +1,8 @@
+case:     39_secure_db_no_raw_escape
+expected: fail
+result:   rejected
+regex:    no member named|has no member|private
+verdict:  TRUE
+compiler: GNU 13.3.0
+
+<repo>/security/compile_fail/39_secure_db_no_raw_escape.cpp:8:20: error: 'class orm::security::secure_db<DummyConn, ViewerRole>' has no member named 'connection'

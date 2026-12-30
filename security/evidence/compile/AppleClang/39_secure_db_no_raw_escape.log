@@ -1,0 +1,9 @@
+case:     39_secure_db_no_raw_escape
+expected: fail
+result:   rejected
+regex:    no member named|has no member|private
+verdict:  TRUE
+compiler: AppleClang 21.0.0.21000503
+
+<repo>/security/compile_fail/39_secure_db_no_raw_escape.cpp:8:20: error: no member named 'connection' in 'orm::security::secure_db<DummyConn, ViewerRole>'
+1 error generated.

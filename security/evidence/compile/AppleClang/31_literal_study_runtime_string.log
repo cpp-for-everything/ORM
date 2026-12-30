@@ -1,0 +1,9 @@
+case:     31_literal_study_runtime_string
+expected: fail
+result:   rejected
+regex:    not a constant expression|cannot be used in a constant|not usable in a constant|no matching function
+verdict:  TRUE
+compiler: AppleClang 21.0.0.21000503
+
+<repo>/security/compile_fail/31_literal_study_runtime_string.cpp:9:16: error: no matching function for call to 'lit'
+1 error generated.

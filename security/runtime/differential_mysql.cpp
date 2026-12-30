@@ -228,7 +228,34 @@ int main(int argc, char** argv)
         b.naive   = [&](const std::string& s) { return run_naive(admin.c, naive.c, s); };
         b.library = [&](const std::string& s) { return run_library(admin.c, db, s); };
         b.library_list = [&](const std::string& s) { return run_library_list(admin.c, db, s); };
-        return run_differential(argc, argv, b);
+        const int rc = run_differential(argc, argv, b);
+        if (rc != 0) return rc;
+
+        const std::string blind_path = sibling_file(argv[1], "blind_pairs.csv");
+        if (file_exists(blind_path))
+        {
+            BlindBackend bb;
+            bb.name = "mysql";
+            bb.server = b.server;
+            bb.applies = [](const BlindPair& p) { return p.dialect == "generic" || p.dialect == "mysql"; };
+            bb.naive = [&](const std::string& s) -> TimedRun {
+                const Stopwatch sw;
+                Run r = run_naive(admin.c, naive.c, s);
+                return {r, sw.ms()};
+            };
+            bb.library = [&](const std::string& s) -> TimedRun {
+                const Stopwatch sw;
+                Run r = run_library(admin.c, db, s);
+                return {r, sw.ms()};
+            };
+            if (run_blind_differential(
+                    blind_path,
+                    sibling_file(argv[2], "blind_mysql.csv"),
+                    sibling_file(argv[3], "blind_mysql_summary.txt"),
+                    bb) != 0)
+                return 1;
+        }
+        return 0;
     }
     catch (const std::exception& e)
     {

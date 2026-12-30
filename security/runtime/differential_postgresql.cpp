@@ -216,7 +216,34 @@ int main(int argc, char** argv)
         b.naive   = [&](const std::string& p) { return run_naive(admin.c, naive.c, p); };
         b.library = [&](const std::string& p) { return run_library(admin.c, db, p); };
         b.library_list = [&](const std::string& p) { return run_library_list(admin.c, db, p); };
-        return run_differential(argc, argv, b);
+        const int rc = run_differential(argc, argv, b);
+        if (rc != 0) return rc;
+
+        const std::string blind_path = sibling_file(argv[1], "blind_pairs.csv");
+        if (file_exists(blind_path))
+        {
+            BlindBackend bb;
+            bb.name = "postgresql";
+            bb.server = b.server;
+            bb.applies = [](const BlindPair& p) { return p.dialect == "generic" || p.dialect == "postgresql"; };
+            bb.naive = [&](const std::string& p) -> TimedRun {
+                const Stopwatch sw;
+                Run r = run_naive(admin.c, naive.c, p);
+                return {r, sw.ms()};
+            };
+            bb.library = [&](const std::string& p) -> TimedRun {
+                const Stopwatch sw;
+                Run r = run_library(admin.c, db, p);
+                return {r, sw.ms()};
+            };
+            if (run_blind_differential(
+                    blind_path,
+                    sibling_file(argv[2], "blind_postgresql.csv"),
+                    sibling_file(argv[3], "blind_postgresql_summary.txt"),
+                    bb) != 0)
+                return 1;
+        }
+        return 0;
     }
     catch (const std::exception& e)
     {

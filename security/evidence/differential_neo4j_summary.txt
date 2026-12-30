@@ -1,5 +1,5 @@
 backend: neo4j
-server: Neo4j "5.26.32"
+server: Neo4j "5.26.35"
 naive path: string concatenation into Cypher in three constructions: string value, number value, whole statement; no Bolt parameters
 control (benign lookup of apple): naive rows 1, library rows 1, list rows 1
 applicable payloads: 6

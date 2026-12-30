@@ -1,0 +1,9 @@
+backend: sqlite
+server: SQLite 3.45.1
+mode: pairwise_blind_oracle
+applicable pairs: 5
+naive compromised: 5
+orm compromised: 0
+
+naive COMPROMISED_BLIND_BOOL: 5
+orm   NO_EFFECT: 5

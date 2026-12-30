@@ -1,0 +1,10 @@
+backend: sqlite
+server: SQLite 3.45.1
+shapes: update, delete, join
+total pairs: 66
+naive compromised: 8
+orm with any effect: 0
+
+shape update: naive_compromised=2 orm_effect=0
+shape delete: naive_compromised=2 orm_effect=0
+shape join: naive_compromised=4 orm_effect=0

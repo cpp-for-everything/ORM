@@ -58,22 +58,38 @@ namespace orm {
     // the compiler instead of producing a malformed query at runtime.
     namespace detail {
 
-        // Unwrap property<T, Name> → T; leave any other type unchanged.
+        // Unwrap property<T, Name, Sens> → T, and unwrap crypto wire wrappers
+        // (encrypted<U>, blind_index<U>) via plaintext_type so crypto_db can emit
+        // targeted security static_asserts on encrypted/blind-index predicates.
         template <typename V>
         struct unwrap_property
         {
             using type = V;
         };
-        template <typename T, string_literal N>
-        struct unwrap_property<property<T, N>>
+        template <typename T, string_literal N, sensitivity S>
+        struct unwrap_property<property<T, N, S>>
         {
             using type = T;
         };
         template <typename V>
         using unwrap_property_t = typename unwrap_property<V>::type;
 
+        template <typename V>
+        struct unwrap_crypto_wire
+        {
+            using type = V;
+        };
+        template <typename V>
+            requires requires { typename V::plaintext_type; }
+        struct unwrap_crypto_wire<V>
+        {
+            using type = typename V::plaintext_type;
+        };
+        template <typename V>
+        using unwrap_crypto_wire_t = typename unwrap_crypto_wire<V>::type;
+
         // Logical C++ value type of a comparison operand:
-        //   field       → the column's C++ type (property unwrapped)
+        //   field       → the column's C++ type (property + crypto wrapper unwrapped)
         //   placeholder → its bound value_type
         //   literal     → the literal's own type (cvref-stripped)
         template <typename Operand>
@@ -81,7 +97,7 @@ namespace orm {
         {
             if constexpr (is_field<Operand>)
                 return std::type_identity<
-                    unwrap_property_t<typename Operand::value_type>>{};
+                    unwrap_crypto_wire_t<unwrap_property_t<typename Operand::value_type>>>{};
             else if constexpr (is_placeholder_v<Operand>)
                 return std::type_identity<typename Operand::value_type>{};
             else

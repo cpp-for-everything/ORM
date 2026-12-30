@@ -23,3 +23,8 @@ compile_commands.json
 # Docker
 docker-logs.txt
 .docker/
+
+# Security fuzzing artifacts and Python cache
+doc/mcspc/tools/__pycache__/
+security/fuzz/corpus/
+security/evidence/fuzz_*.log

@@ -1,0 +1,11 @@
+backend: neo4j
+server: Neo4j "5.26.35"
+mode: pairwise_blind_oracle
+applicable pairs: 2
+naive compromised: 0
+orm compromised: 0
+
+naive NO_EFFECT: 2
+orm   NO_EFFECT: 2
+
+comparison inconclusive for this backend

@@ -1,0 +1,9 @@
+case:     36_rbac_update_denied
+expected: fail
+result:   rejected
+regex:    lacks operation permission
+verdict:  TRUE
+compiler: AppleClang 21.0.0.21000503
+
+<repo>/lib/include/ORM/security/access_control.hpp:350:17: error: static assertion failed due to requirement 'has_op(entity_policy<ViewerRole, Account>::allowed, op_perm::update)': orm::security: principal lacks operation permission on entity (UPDATE)
+1 error generated.

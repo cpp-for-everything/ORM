@@ -1,0 +1,9 @@
+case:     33_rbac_pii_projection_denied
+expected: fail
+result:   rejected
+regex:    lacks clearance
+verdict:  TRUE
+compiler: AppleClang 21.0.0.21000503
+
+<repo>/lib/include/ORM/security/access_control.hpp:335:17: error: static assertion failed due to requirement 'detail::all_fields_clearance_ok<ViewerRole, orm::detail::orm_tuple<orm::mem_ptr<&Account::id>, orm::mem_ptr<&Account::email>>>::value': orm::security: principal lacks clearance for column sensitivity
+1 error generated.

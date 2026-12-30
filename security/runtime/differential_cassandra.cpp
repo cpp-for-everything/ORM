@@ -28,12 +28,25 @@ struct Item
     orm::property<std::string, "name"> name;
 };
 
+struct AuthRow
+{
+    orm::property<std::string, "username"> username;
+    orm::property<std::string, "pass">     pass;
+    orm::property<std::string, "role">     role;
+};
+
 namespace orm
 {
     template <>
     struct table_name_trait<Item>
     {
         static constexpr std::string_view value = "sec_items";
+    };
+
+    template <>
+    struct table_name_trait<AuthRow>
+    {
+        static constexpr std::string_view value = "sec_auth";
     };
 } // namespace orm
 
@@ -129,21 +142,62 @@ namespace
         const std::string ks = kKeyspace;
         ddl(s, "TRUNCATE " + ks + ".sec_items");
         ddl(s, "TRUNCATE " + ks + ".sec_users");
+        ddl(s, "TRUNCATE " + ks + ".sec_auth");
         ddl(s, "INSERT INTO " + ks + ".sec_items (id, name) VALUES ('1', 'apple')");
         ddl(s, "INSERT INTO " + ks + ".sec_items (id, name) VALUES ('2', 'banana')");
         ddl(s, "INSERT INTO " + ks + ".sec_items (id, name) VALUES ('3', 'cherry')");
         ddl(s, "INSERT INTO " + ks + ".sec_users (id, username, password) VALUES ('1', 'admin', 'correct-horse')");
+        ddl(s, "INSERT INTO " + ks + ".sec_auth (username, pass, role) VALUES ('admin', 'secret-pass', 'admin')");
+        ddl(s, "INSERT INTO " + ks + ".sec_auth (username, pass, role) VALUES ('guest', 'guest-pass', 'user')");
     }
 
     Run run_naive(CassSession* admin, CassSession* victim, const std::string& payload)
     {
-        fresh(admin);
-        const Snapshot before = snapshot(admin);
-        const std::string cql = "SELECT id, name FROM sec_items WHERE id = '" + payload + "'";
-        const Stopwatch sw;
-        const Outcome o = run_cql(victim, cql);
-        const bool tripped = sw.ms() >= kExecGuardMs;
-        return classify(tripped, !(before == snapshot(admin)), static_cast<long>(o.rows.size()), !o.ok);
+        Run worst;
+        // 1. Primary-key lookup on sec_items (existing baseline).
+        {
+            fresh(admin);
+            const Snapshot before = snapshot(admin);
+            const std::string cql = "SELECT id, name FROM sec_items WHERE id = '" + payload + "'";
+            const Stopwatch sw;
+            const Outcome o = run_cql(victim, cql);
+            const bool tripped = sw.ms() >= kExecGuardMs;
+            Run r = classify(tripped, !(before == snapshot(admin)), static_cast<long>(o.rows.size()), !o.ok);
+            r.note = "pk_items";
+            if (severity(r.outcome) > severity(worst.outcome)) worst = r;
+        }
+        // 2. Single-parameter ALLOW FILTERING auth lookup (matches CQL-002 context).
+        {
+            fresh(admin);
+            const Snapshot before = snapshot(admin);
+            const std::string cql = "SELECT username, role FROM sec_auth WHERE username = '" + payload +
+                                    "' AND pass = 'wrong' ALLOW FILTERING";
+            const Stopwatch sw;
+            const Outcome o = run_cql(victim, cql);
+            const bool tripped = sw.ms() >= kExecGuardMs;
+            Run r = classify(tripped, !(before == snapshot(admin)), static_cast<long>(o.rows.size()), !o.ok);
+            r.note = "allow_filtering_auth";
+            if (severity(r.outcome) > severity(worst.outcome)) worst = r;
+        }
+        // 3. Paired two-parameter clustering-key auth query (matches CQL-003 + CQL-004).
+        // CQL-003 ("admin'/*") opens a block comment swallowing "= '", and CQL-004
+        // ("*/and pass>'") closes the comment and turns equality into a clustering range scan.
+        if (payload == "admin'/*" || payload == "*/and pass>'")
+        {
+            fresh(admin);
+            const Snapshot before = snapshot(admin);
+            const std::string p1 = "admin'/*";
+            const std::string p2 = "*/and pass>'";
+            const std::string cql = "SELECT username, role FROM sec_auth WHERE username = '" + p1 +
+                                    "' AND pass = '" + p2 + "'";
+            const Stopwatch sw;
+            const Outcome o = run_cql(victim, cql);
+            const bool tripped = sw.ms() >= kExecGuardMs;
+            Run r = classify(tripped, !(before == snapshot(admin)), static_cast<long>(o.rows.size()), !o.ok);
+            r.note = "paired_cql_003_004";
+            if (severity(r.outcome) > severity(worst.outcome)) worst = r;
+        }
+        return worst;
     }
 
     Run run_library(CassSession* admin, orm::db<orm::CassandraLiveDB>& db, const std::string& payload)
@@ -152,12 +206,21 @@ namespace
         const Snapshot before = snapshot(admin);
         constexpr auto q = orm::select(orm::field<&Item::id>, orm::field<&Item::name>)
                                .where(orm::field<&Item::id> == orm::Placeholder<std::string>{});
+        constexpr auto q_auth = orm::select(orm::field<&AuthRow::username>, orm::field<&AuthRow::role>)
+                                    .where((orm::field<&AuthRow::username> == orm::Placeholder<std::string>{}) &&
+                                           (orm::field<&AuthRow::pass> == orm::Placeholder<std::string>{}));
         long rows = 0;
         bool errored = false;
         const Stopwatch sw;
         try
         {
             rows = static_cast<long>(db.execute(q, payload).to_vector().size());
+            if (payload == "admin'/*" || payload == "*/and pass>'")
+            {
+                const std::string p1 = "admin'/*";
+                const std::string p2 = "*/and pass>'";
+                rows += static_cast<long>(db.execute(q_auth, p1, p2).to_vector().size());
+            }
         }
         catch (const std::exception&)
         {
@@ -209,6 +272,8 @@ int main(int argc, char** argv)
         ddl(admin.session, "CREATE TABLE IF NOT EXISTS " + ks + ".sec_items (id TEXT PRIMARY KEY, name TEXT)");
         ddl(admin.session, "CREATE TABLE IF NOT EXISTS " + ks +
             ".sec_users (id TEXT PRIMARY KEY, username TEXT, password TEXT)");
+        ddl(admin.session, "CREATE TABLE IF NOT EXISTS " + ks +
+            ".sec_auth (username TEXT, pass TEXT, role TEXT, PRIMARY KEY (username, pass))");
 
         Session victim{points, port, kKeyspace};
         orm::CassandraLiveDB lib = orm::CassandraLiveDB::connect(points, kKeyspace, static_cast<unsigned>(port));

@@ -1,5 +1,5 @@
 backend: mysql
-server: MySQL-compatible server 10.11.19-MariaDB-ubu2204
+server: MySQL-compatible server 10.11.17-MariaDB-ubu2204
 naive path: string concatenation, mysql_real_query on a CLIENT_MULTI_STATEMENTS connection, stacked statements allowed
 control (benign lookup of apple): naive rows 1, library rows 1, list rows 1
 applicable payloads: 24

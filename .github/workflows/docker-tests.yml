@@ -1,5 +1,5 @@
 # Live-DB integration. Host `ci` does not start Cassandra/Mongo/MySQL/Neo4j/
-# Postgres/Redis; this workflow does (except Neo4j — skipped in the open).
+# Postgres/Redis; this workflow does.
 #
 # Confirmed from run 32657126338: the previous job failed with
 # `no such service: orm-test` (and `mysql` / `run_tests.sh` also do not exist).
@@ -46,9 +46,8 @@ jobs:
           | MongoDB live | Yes |
           | Redis live | Yes |
           | Cassandra live | Yes |
-          | Neo4j live | **SKIPPED** — `docker/Dockerfile` `all-test` sets `ORM_ENABLE_NEO4J=OFF`; libneo4j-client is not installed. Compose has no `neo4j` service. |
+          | Neo4j live | Yes (`neo4j` service, libneo4j-omni built in the image) |
           EOF
-          echo "::notice title=Skipped suite::Neo4j live tests (ORM_ENABLE_NEO4J=OFF; no neo4j compose service, no libneo4j-client in the image)"
 
       - name: Build test-all image
         run: docker compose -f docker/docker-compose.yml build test-all
@@ -56,7 +55,7 @@ jobs:
       - name: Start database services
         run: |
           docker compose -f docker/docker-compose.yml up -d --wait --wait-timeout 600 \
-            mariadb postgresql mongodb redis cassandra
+            mariadb postgresql mongodb redis cassandra neo4j
 
       - name: Run ctest in test-all
         run: |

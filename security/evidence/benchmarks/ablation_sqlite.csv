@@ -1,0 +1,9 @@
+config,iters,warmup,median_us,iqr_us,p95_us,p99_us
+L1_baseline_orm_db,1000,100,1.541,0.208,1.708,2
+L1_plus_L2_compile_time,1000,100,1.5,0.042,1.583,1.625
+L1_plus_L2_runtime_policy,1000,100,1.5,0.041,1.583,1.625
+L1_plus_L3_aead_and_blind_ix,1000,100,6.458,0.25,6.708,8.125
+L1_plus_L4_audit_batched_64,1000,100,5.167,0.291,6.666,51.292
+L1_plus_L4_audit_per_entry,1000,100,48.292,1.416,52.125,67.458
+Full_hardened_batched_64,1000,100,9.417,0.209,10.959,51.833
+Full_hardened_per_entry,1000,100,51.875,1.083,55.708,70.875

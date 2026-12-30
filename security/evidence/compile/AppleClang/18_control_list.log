@@ -1,0 +1,7 @@
+case:     18_control_list
+expected: pass
+result:   compiled
+regex:    
+verdict:  TRUE
+compiler: AppleClang 21.0.0.21000503
+

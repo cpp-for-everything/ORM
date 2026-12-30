@@ -1,0 +1,9 @@
+case:     38_tenant_manual_override_denied
+expected: fail
+result:   rejected
+regex:    tenant column is managed
+verdict:  TRUE
+compiler: AppleClang 21.0.0.21000503
+
+<repo>/lib/include/ORM/security/access_control.hpp:342:17: error: static assertion failed due to requirement 'detail::all_rules_no_tenant_ref<orm::detail::orm_tuple<orm::Rule<orm::property<std::string, orm::detail::string_literal<10>{"tenant_id"}, orm::sensitivity::internal> Account::*, orm::detail::string_literal<3>{"=="}, orm::Placeholder<std::string>>>>::value': orm::security: tenant column is managed by secure_db and cannot be referenced in caller query
+1 error generated.

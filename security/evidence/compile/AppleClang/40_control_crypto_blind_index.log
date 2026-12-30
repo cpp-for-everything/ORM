@@ -1,0 +1,7 @@
+case:     40_control_crypto_blind_index
+expected: pass
+result:   compiled
+regex:    
+verdict:  TRUE
+compiler: AppleClang 21.0.0.21000503
+

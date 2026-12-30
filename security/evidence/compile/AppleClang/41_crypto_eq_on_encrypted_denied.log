@@ -1,0 +1,9 @@
+case:     41_crypto_eq_on_encrypted_denied
+expected: fail
+result:   rejected
+regex:    encrypted<T> column cannot be queried
+verdict:  TRUE
+compiler: AppleClang 21.0.0.21000503
+
+<repo>/lib/include/ORM/security/encrypted_field.hpp:227:17: error: static assertion failed due to requirement 'crypto_meta::all_rules_no_enc<orm::detail::orm_tuple<orm::Rule<orm::property<orm::encrypted<std::string>, orm::detail::string_literal<6>{"email"}, orm::sensitivity::public_> SecretUser::*, orm::detail::string_literal<3>{"=="}, orm::Placeholder<std::string>>>>::value': orm::security: encrypted<T> column cannot be queried or ordered directly
+1 error generated.

@@ -1,0 +1,8 @@
+case:     45_crypto_range_on_blind_index_denied
+expected: fail
+result:   rejected
+regex:    blind_index<T> supports only equality
+verdict:  TRUE
+compiler: GNU 13.3.0
+
+<repo>/lib/include/ORM/security/encrypted_field.hpp:233:94: error: static assertion failed: orm::security: blind_index<T> supports only equality (==, !=, IN, NOT IN)

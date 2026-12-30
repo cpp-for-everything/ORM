@@ -1,0 +1,9 @@
+case:     02_runtime_table_name
+expected: fail
+result:   rejected
+regex:    constant expression|constexpr
+verdict:  TRUE
+compiler: AppleClang 21.0.0.21000503
+
+<repo>/security/compile_fail/02_runtime_table_name.cpp:17:43: error: constexpr variable 'value' must be initialized by a constant expression
+1 warning and 1 error generated.

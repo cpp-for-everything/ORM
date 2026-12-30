@@ -1,0 +1,208 @@
+\documentclass[aspectratio=169,11pt]{beamer}
+\usepackage[T2A]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[bulgarian]{babel}
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{xcolor}
+\usetheme{Madrid}
+\usecolortheme{default}
+\setbeamertemplate{navigation symbols}{}
+
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  breaklines=true,
+  frame=single,
+  columns=fullflexible
+}
+
+\title[Четирислойна защита на ORM]{Предотвратяване на инжекционни атаки и четирислойна защита в дълбочина при хетерогенни хранилища за данни}
+\author{Алекс Цветанов, фак. № 371326005}
+\institute{ТУ - София, ФКСТ \\ Специалност „Киберсигурност и превенция на киберпрестъпления“}
+\date{София, 2027}
+
+\begin{document}
+
+\begin{frame}
+  \titlepage
+\end{frame}
+
+\begin{frame}{Изследователски въпрос и цел}
+  \begin{block}{Въпрос}
+    Доколко заплахите на границата за достъп до хетерогенни хранилища могат да
+    бъдат елиминирани по време на компилация, и къде защитата трябва да премине
+    към криптографски и динамични контроли?
+  \end{block}
+  \begin{itemize}
+    \item Платформа: C++23 ORM (бакалавърска работа, цитирана като предходен труд).
+    \item Новият принос е \textbf{изцяло в областта на сигурността}: четирислойна
+          защита, измерване, размито тестване и открити реални дефекти.
+    \item Седем хранилища: SQLite, PostgreSQL, MariaDB, MongoDB, Redis, Cassandra, Neo4j.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Четирислойна архитектура (\texttt{hardened\_db})}
+  \begin{enumerate}
+    \item \textbf{Слой 1 (синтактична цялост):} типизирано IR, \texttt{Placeholder<T>},
+          типизирани списъци \texttt{IN/NOT IN}, DDL allowlist при миграции.
+    \item \textbf{Слой 2 (авторизация и изолация):} вграден \texttt{sensitivity} таг
+          върху \texttt{orm::property}, \texttt{secure\_db} (компилация) и
+          \texttt{runtime\_policy\_db} (изпълнение), автоматичен конюнктивен
+          \texttt{tenant\_id}.
+    \item \textbf{Слой 3 (поверителност в покой):} \texttt{encrypted<T>} (AES-256-GCM
+          + AAD \texttt{table|col|tenant}), ротация на ключове, HKDF-SHA256 слепи
+          индекси \texttt{blind\_index<T>}.
+    \item \textbf{Слой 4 (доказателствена проследимост):} каноничен отпечатък,
+          SHA-256 дайджест без лични данни, верига и Ed25519 подписи, външна котва и
+          \texttt{orm\_audit\_verify}.
+  \end{enumerate}
+\end{frame}
+
+\begin{frame}{Слой 1: хетерогенни механизми и резултати}
+  \begin{table}
+    \centering\footnotesize
+    \begin{tabular}{lrrr}
+      \toprule
+      \textbf{Хранилище} & \textbf{Приложими} & \textbf{Наивен: компром.} & \textbf{ORM: ефект} \\
+      \midrule
+      SQLite 3.45.1 (Docker) & 22 & 4 & 0 \\
+      PostgreSQL 15.18 (Docker) & 22 & 2 & 0 \\
+      MariaDB 10.11.17 (Docker) & 24 & 2 & 0 \\
+      MongoDB 7.0.37 (Docker) & 15 & 2 & 0 \\
+      Redis 7.2.14 (Docker) & 5 & 2 & 0 \\
+      Neo4j 5.26.35 (Docker) & 6 & 2 & 0 \\
+      Cassandra 4.1.11 (Docker) & 4 & 2 (\texttt{CQL-003/004}) & 0 \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
+  \begin{itemize}
+    \item \textbf{7 от 7 хранилища са заключителни} (114/114 теста в Docker, GCC 13.3).
+    \item Сляп оракул: SQLite 5/5, PG 5/5, MariaDB 5/5, MongoDB 2/2 наивни (0 ORM); Neo4j 0/2.
+    \item Слоеве 2 до 4 (\texttt{hardened\_db}) потвърдени на живо на SQLite, PostgreSQL и MongoDB.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Открити и затворени реални дефекти}
+  \begin{enumerate}
+    \item \textbf{Непривързани литерални операнди (ноември 2026):}
+          \texttt{col == value} се приемаше и оставаше несвързано (NULL).
+          Затворено чрез проверка по време на компилация (тестове 07 до 13).
+    \item \textbf{Незаграден SQL \texttt{OR} оператор (декември 2026):}
+          при добавяне на \texttt{AND tenant\_id = ?} приоритетът в SQL позволяваше
+          заобикаляне на изолацията по наемател в SQLite, PostgreSQL и MySQL.
+          Поправено със скоби около всяко съставно правило.
+    \item \textbf{Пропуснати изрични \texttt{.join()} клаузи в SQLite (декември 2026):}
+          открито от многоформния тест (22/22 грешки \texttt{no such column}).
+          Поправено с \texttt{render\_explicit\_joins\_sqlite}.
+    \item \textbf{Непреведен оператор \texttt{\&\&} в Cassandra (декември 2026):}
+          открито от живия тест с \texttt{CQL-003/004}. Поправено в
+          \texttt{cass\_live\_detail::translate\_operator}.
+  \end{enumerate}
+\end{frame}
+
+\begin{frame}{Слой 2: RBAC, защита на лични данни и изолация}
+  \begin{itemize}
+    \item Класификация: \texttt{property<std::string, "email", sensitivity::pii>}.
+    \item Политика по подразбиране: \texttt{op\_perm::none} (отказ по подразбиране).
+    \item Блокира при компилация: проекция, \texttt{WHERE} проучване, \texttt{ORDER BY},
+          \texttt{UPDATE}, \texttt{DELETE}, ръчна промяна на \texttt{tenant\_id},
+          достъп до сурова връзка.
+    \item Еквивалентен режим \texttt{runtime\_policy\_db} хвърля \texttt{access\_denied}
+          при динамични роли.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Слой 3: AES-256-GCM, AAD и слепи индекси}
+  \begin{itemize}
+    \item Преносим плик: \texttt{v1:<key\_id>:<base64(nonce12 || ct || tag16)>}.
+    \item 96-битов CSPRNG nonce за всеки запис (различни шифротекстове за равни стойности).
+    \item Контекстен AAD: \texttt{table|column|tenant\_id} спира подмяна между колони и наематели.
+    \item Отделни HKDF-SHA256 подключове за AEAD и за \texttt{blind\_index<T>}.
+    \item Компилационно отхвърляне: никакви предикати/подредба върху \texttt{encrypted<T>};
+          само равенство (\texttt{==, !=, IN, NOT IN}) върху \texttt{blind\_index<T>}.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Слой 4: одитен дневник и офлайн проверка}
+  \begin{itemize}
+    \item Каноничен отпечатък от типа на заявката (без потребителски текст).
+    \item Дайджест на параметрите с SHA-256: нула лични данни в дневника.
+    \item Верига \texttt{prev\_hash -> entry\_hash} + Ed25519 подписи
+          (\texttt{per\_entry} или \texttt{checkpoint\_batched}) + външна котва.
+    \item Инструмент \texttt{orm\_audit\_verify} с отделни кодове за:
+          промяна (10), грешен подпис/ключ (11), липсващ/вмъкнат запис (12),
+          пренареждане (13), отрязан край (14), повреден JSON (15).
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Верификация и размито тестване}
+  \begin{itemize}
+    \item \textbf{104 / 104} локални теста в група \texttt{security} (46 компилационни проверки).
+    \item \textbf{libFuzzer + ASan + UBSan} (по 60 сек. на цел, Homebrew LLVM Clang):
+  \end{itemize}
+  \begin{table}
+    \centering\footnotesize
+    \begin{tabular}{lrrrr}
+      \toprule
+      \textbf{Цел} & \textbf{Изпълнения} & \textbf{изп./сек} & \textbf{Корпус} & \textbf{Сривове} \\
+      \midrule
+      \texttt{ddl\_allowlist} & 2\,336\,199 & 38\,298 & 94 & 0 \\
+      \texttt{aead\_envelope} & 4\,402\,586 & 72\,173 & 150 & 0 \\
+      \texttt{audit\_verifier} & 14\,694\,614 & 240\,895 & 361 & 0 \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
+\end{frame}
+
+\begin{frame}{Аблационна цена (SQLite, 1\,000 повторения)}
+  \begin{table}
+    \centering\footnotesize
+    \begin{tabular}{lrrrr}
+      \toprule
+      \textbf{Конфигурация} & \textbf{Медиана ($\mu$s)} & \textbf{IQR} & \textbf{p95} & \textbf{p99} \\
+      \midrule
+      Слой 1 (базова \texttt{orm::db}) & 1,54 & 0,21 & 1,71 & 2,00 \\
+      Слой 1 + Слой 2 (компилация) & 1,50 & 0,04 & 1,58 & 1,62 \\
+      Слой 1 + Слой 2 (изпълнение) & 1,50 & 0,04 & 1,58 & 1,62 \\
+      Слой 1 + Слой 3 (AEAD + индекс) & 6,46 & 0,25 & 6,71 & 8,12 \\
+      Слой 1 + Слой 4 (Ed25519, на 64) & 5,17 & 0,29 & 6,67 & 51,29 \\
+      Слой 1 + Слой 4 (Ed25519, всек.) & 48,29 & 1,42 & 52,12 & 67,46 \\
+      Пълен \texttt{hardened\_db} (на 64) & 9,42 & 0,21 & 10,96 & 51,83 \\
+      Пълен \texttt{hardened\_db} (всек.) & 51,88 & 1,08 & 55,71 & 70,88 \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
+  \begin{itemize}
+    \item Компилационна цена (20 заявки, AppleClang): 0,836 s (L1) срещу 0,986 s (L1 до L4).
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Демонстрация в 4 действия}
+  \texttt{bash doc/mcspc/bg\_presentation/demo/run\_mcspc\_demo.sh}
+  \begin{enumerate}
+    \item \textbf{Откази при компилация:} низ вместо заявка, проекция на PII от нисък допуск,
+          \texttt{LIKE} върху \texttt{encrypted<T>}.
+    \item \textbf{Инжекция на живо (SQLite):} наивна заявка компрометирана срещу ORM без ефект
+          (включително слепи двойки).
+    \item \textbf{Шифриране и AAD:} сурово съхранение само като \texttt{v1:k1:...} и отхвърлена
+          подмяна на колона/наемател.
+    \item \textbf{Одитен дневник:} 1-байтова промяна в JSONL веднага се улавя от
+          \texttt{orm\_audit\_verify} с код 10.
+  \end{enumerate}
+\end{frame}
+
+\begin{frame}{Ограничения и заключение}
+  \begin{itemize}
+    \item Динамични схеми и идентификатори не се поддържат по проектиране.
+    \item Слепите индекси разкриват честотата на равенства в рамките на наемател.
+    \item Компилаторът, OpenSSL и драйверите са в доверената база.
+    \item Слепият оракул при Neo4j (0/2 наивни) остава неубедителен.
+  \end{itemize}
+  \begin{block}{Извод}
+    Конструирането по време на компилация елиминира цели класове инжекции и
+    нарушения на достъпа с нулева измерима латентност, а криптографията и
+    одитът затварят остатъчните рискове в покой и при разследване.
+  \end{block}
+\end{frame}
+
+\end{document}

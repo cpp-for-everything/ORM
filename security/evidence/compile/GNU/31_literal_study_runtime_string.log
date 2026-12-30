@@ -1,0 +1,9 @@
+case:     31_literal_study_runtime_string
+expected: fail
+result:   rejected
+regex:    not a constant expression|cannot be used in a constant|not usable in a constant|no matching function
+verdict:  TRUE
+compiler: GNU 13.3.0
+
+<repo>/security/compile_fail/31_literal_study_runtime_string.cpp:9:44: error: no matching function for call to 'lit<runtime_val>()'
+<repo>/security/compile_fail/31_literal_study_runtime_string.cpp:9:44: error: 'std::__cxx11::basic_string<char>' is not a valid type for a template non-type parameter because it is not structural

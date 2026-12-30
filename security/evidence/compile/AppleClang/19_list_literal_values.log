@@ -1,0 +1,9 @@
+case:     19_list_literal_values
+expected: fail
+result:   rejected
+regex:    no matching|no viable|deduction failed|could not convert
+verdict:  TRUE
+compiler: AppleClang 21.0.0.21000503
+
+<repo>/security/compile_fail/19_list_literal_values.cpp:9:17: error: no matching function for call to 'in'
+1 error generated.

@@ -1,0 +1,8 @@
+case:     38_tenant_manual_override_denied
+expected: fail
+result:   rejected
+regex:    tenant column is managed
+verdict:  TRUE
+compiler: GNU 13.3.0
+
+<repo>/lib/include/ORM/security/access_control.hpp:342:95: error: static assertion failed: orm::security: tenant column is managed by secure_db and cannot be referenced in caller query

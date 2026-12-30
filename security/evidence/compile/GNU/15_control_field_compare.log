@@ -3,5 +3,5 @@ expected: pass
 result:   compiled
 regex:    
 verdict:  TRUE
-compiler: GNU 14.2.0
+compiler: GNU 13.3.0
 

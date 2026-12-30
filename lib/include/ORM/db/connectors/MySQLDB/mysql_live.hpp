@@ -138,7 +138,7 @@ namespace orm {
                 // list lengths are consumed in order, left operand first.
                 std::string lhs = render_rule(r.lhs_, lists);
                 std::string rhs = render_rule(r.rhs_, lists);
-                return lhs + " " + sql_op + " " + rhs;
+                return "(" + lhs + " " + sql_op + " " + rhs + ")";
             }
             else
             {

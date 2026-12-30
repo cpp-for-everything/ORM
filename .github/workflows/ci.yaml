@@ -39,7 +39,6 @@ jobs:
           | cppcheck / Doxygen / `deploy.yaml` | Template leftover (`upload-artifact@v1`, paths `example` / `lib/core`). Not called from this workflow. |
           | GitHub Pages (`gh-pages.yaml`) | Uploads `./reports`, which is not in git. Not called from this workflow. Repo-level "pages build and deployment" is a GitHub Pages setting (Jekyll); `.nojekyll` is added so Jekyll does not parse submodules. **Not claimed green until it runs on `main`.** |
           | Live Cassandra / Mongo / MySQL / Neo4j / Postgres / Redis | Host matrix does not start foreign DBs. See workflow `Docker Integration Tests`. |
-          | Neo4j live suite in Docker | `docker/Dockerfile` `all-test` sets `ORM_ENABLE_NEO4J=OFF` (no libneo4j-client in the image). Disclosed again in that workflow. |
           | macOS | Clang 18 is covered on ubuntu-24.04; no extra macOS cell. |
           | `ENABLE_DEVELOPER_MODE` ON/OFF | Option does not exist in current CMake. |
           | Coverage / codecov | Not part of the compile+ctest bar. |

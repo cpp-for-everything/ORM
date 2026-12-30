@@ -1,0 +1,9 @@
+case:     37_rbac_delete_denied
+expected: fail
+result:   rejected
+regex:    lacks operation permission
+verdict:  TRUE
+compiler: AppleClang 21.0.0.21000503
+
+<repo>/lib/include/ORM/security/access_control.hpp:365:17: error: static assertion failed due to requirement 'has_op(entity_policy<ViewerRole, Account>::allowed, op_perm::delete_)': orm::security: principal lacks operation permission on entity (DELETE)
+1 error generated.

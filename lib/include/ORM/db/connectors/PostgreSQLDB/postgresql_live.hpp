@@ -156,7 +156,7 @@ namespace orm {
                 // $N is assigned as a side effect, so the left operand goes first.
                 std::string lhs = render_rule(r.lhs_, ctx);
                 std::string rhs = render_rule(r.rhs_, ctx);
-                return lhs + " " + sql_op + " " + rhs;
+                return "(" + lhs + " " + sql_op + " " + rhs + ")";
             }
             else
             {
@@ -285,6 +285,8 @@ namespace orm {
                 return std::string(reinterpret_cast<const char*>(v.data()), v.size());
             else if constexpr (std::is_same_v<D, const char*> || std::is_same_v<D, char*>)
                 return std::string(v);
+            else if constexpr (requires { { v.wire() } -> std::convertible_to<std::string_view>; })
+                return std::string(v.wire());
             else
                 return "";
         }
@@ -322,6 +324,8 @@ namespace orm {
                 return std::stof(val);
             else if constexpr (std::is_integral_v<T>)
                 return static_cast<T>(std::stoll(val));
+            else if constexpr (requires { T{std::string{}}; typename T::plaintext_type; })
+                return T{std::string(val)};
             else
                 return T{};
         }

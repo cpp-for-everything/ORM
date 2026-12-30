@@ -1,0 +1,9 @@
+case:     44_crypto_order_by_encrypted_denied
+expected: fail
+result:   rejected
+regex:    encrypted<T> column cannot be queried
+verdict:  TRUE
+compiler: AppleClang 21.0.0.21000503
+
+<repo>/lib/include/ORM/security/encrypted_field.hpp:228:21: error: static assertion failed due to requirement 'crypto_meta::all_order_no_enc<orm::detail::orm_tuple<orm::OrderBy<orm::order::direction::asc, &SecretUser::email>>>::value': orm::security: encrypted<T> column cannot be queried or ordered directly
+1 error generated.

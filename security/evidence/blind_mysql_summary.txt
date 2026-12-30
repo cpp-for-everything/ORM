@@ -1,0 +1,10 @@
+backend: mysql
+server: MySQL-compatible server 10.11.17-MariaDB-ubu2204
+mode: pairwise_blind_oracle
+applicable pairs: 5
+naive compromised: 5
+orm compromised: 0
+
+naive COMPROMISED_BLIND_BOOL: 4
+naive COMPROMISED_BLIND_TIME: 1
+orm   NO_EFFECT: 5

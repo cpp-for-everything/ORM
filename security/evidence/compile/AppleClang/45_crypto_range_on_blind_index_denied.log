@@ -1,0 +1,9 @@
+case:     45_crypto_range_on_blind_index_denied
+expected: fail
+result:   rejected
+regex:    blind_index<T> supports only equality
+verdict:  TRUE
+compiler: AppleClang 21.0.0.21000503
+
+<repo>/lib/include/ORM/security/encrypted_field.hpp:233:17: error: static assertion failed due to requirement 'crypto_meta::all_rules_bidx_ok<orm::detail::orm_tuple<orm::Rule<orm::property<orm::blind_index<std::string>, orm::detail::string_literal<9>{"email_ix"}, orm::sensitivity::public_> SecretUser::*, orm::detail::string_literal<2>{"<"}, orm::Placeholder<std::string>>>>::value': orm::security: blind_index<T> supports only equality (==, !=, IN, NOT IN)
+1 error generated.

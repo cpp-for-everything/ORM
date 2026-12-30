@@ -1,0 +1,9 @@
+case:     35_rbac_order_by_pii_denied
+expected: fail
+result:   rejected
+regex:    lacks clearance
+verdict:  TRUE
+compiler: AppleClang 21.0.0.21000503
+
+<repo>/lib/include/ORM/security/access_control.hpp:339:21: error: static assertion failed due to requirement 'detail::all_orders_clearance_ok<ViewerRole, orm::detail::orm_tuple<orm::OrderBy<orm::order::direction::asc, &Account::email>>>::value': orm::security: principal lacks clearance for column sensitivity
+1 error generated.
