@@ -36,12 +36,20 @@ int main()
         "v1:k1:" + std::string(200, 'A')
     });
     run_seeds("audit_verifier", fuzz_audit_entry, {
-        "", "{", "{}", "{\"seq\":0}", "{bad\n",
-        "{\"seq\":0,\"ts_ns\":1,\"backend\":\"sqlite\",\"op\":\"SELECT\",\"fingerprint\":\"f\","
+        "\x00", "\x00{", "\x00{}", "\x00{\"seq\":0}", "\x00{bad\n",
+        "\x00{\"seq\":0,\"ts_ns\":1,\"backend\":\"sqlite\",\"op\":\"SELECT\",\"fingerprint\":\"f\","
+        "\"principal\":\"p\",\"tenant\":\"t\",\"mode\":\"per_entry\",\"sig_alg\":\"ML-DSA-65\","
+        "\"param_digest\":\"d\",\"outcome\":\"OK\",\"rows\":0,\"duration_us\":1,"
+        "\"is_checkpoint\":true,\"prev_hash\":\"0\",\"entry_hash\":\"0\",\"sig_b64\":\"AAAA\"}\n",
+        "\x01{\"seq\":0,\"ts_ns\":1,\"backend\":\"sqlite\",\"op\":\"SELECT\",\"fingerprint\":\"f\","
+        "\"principal\":\"p\",\"tenant\":\"t\",\"mode\":\"per_entry\",\"sig_alg\":\"Ed448\","
+        "\"param_digest\":\"d\",\"outcome\":\"OK\",\"rows\":0,\"duration_us\":1,"
+        "\"is_checkpoint\":true,\"prev_hash\":\"0\",\"entry_hash\":\"0\",\"sig_b64\":\"AAAA\"}\n",
+        "\x02{\"seq\":0,\"ts_ns\":1,\"backend\":\"sqlite\",\"op\":\"SELECT\",\"fingerprint\":\"f\","
         "\"principal\":\"p\",\"tenant\":\"t\",\"mode\":\"per_entry\",\"param_digest\":\"d\","
         "\"outcome\":\"OK\",\"rows\":0,\"duration_us\":1,\"is_checkpoint\":true,"
         "\"prev_hash\":\"0\",\"entry_hash\":\"0\",\"sig_b64\":\"AAAA\"}\n",
-        std::string(512, '{')
+        std::string("\x03") + std::string(512, '{')
     });
     return 0;
 }

@@ -5,7 +5,9 @@
 //   - Canonical compile-time query fingerprints derived purely from C++ IR types.
 //   - Zero-PII salted parameter digests (SHA-256 over sequence + values).
 //   - SHA-256 hash chain (prev_hash -> entry_hash).
-//   - Configurable Ed25519 signing: per_entry or checkpoint_batched.
+//   - Algorithm-agile signing (ML-DSA-65 default on OpenSSL >= 3.5, Ed448
+//     bridge on OpenSSL < 3.5, legacy Ed25519 verify-only): per_entry or
+//     checkpoint_batched.
 //   - External root anchor export to detect tail truncation.
 //   - Reusable verifier returning distinct AuditVerifyStatus codes.
 #include "ORM/entity/table.hpp"
@@ -42,21 +44,30 @@ namespace orm::security {
         sequence_or_chain_break = 12,
         reordered_entry = 13,
         truncated_tail = 14,
-        malformed_json = 15
+        malformed_json = 15,
+        disallowed_algorithm = 16
+    };
+
+    struct AuditVerifyOptions
+    {
+        bool require_pqc_only = false;
+        bool allow_legacy_ed25519 = true;
     };
 
     struct AuditVerifyResult
     {
-        AuditVerifyStatus status = AuditVerifyStatus::ok;
-        std::uint64_t     failed_seq = 0;
-        std::uint64_t     entries_verified = 0;
-        std::string       reason;
+        AuditVerifyStatus        status = AuditVerifyStatus::ok;
+        std::uint64_t            failed_seq = 0;
+        std::uint64_t            entries_verified = 0;
+        std::string              reason;
+        std::vector<std::string> algorithms_seen;
     };
 
     struct AuditAnchor
     {
         std::uint64_t seq = 0;
         std::string   entry_hash;
+        std::string   sig_alg;
         std::string   sig_b64;
     };
 
@@ -70,6 +81,7 @@ namespace orm::security {
         std::string   principal;
         std::string   tenant;
         std::string   mode;
+        std::string   sig_alg;
         std::string   param_digest;
         std::string   outcome;
         std::int64_t  rows = 0;
@@ -180,12 +192,14 @@ namespace orm::security {
             return out;
         }
 
-        [[nodiscard]] inline std::string canonical_body(const AuditEntry& e)
+        [[nodiscard]] inline std::string canonical_body(const AuditEntry& e, bool include_sig_alg = true)
         {
             std::ostringstream os;
             os << e.seq << '|' << e.ts_ns << '|' << e.backend << '|' << e.op << '|'
                << e.fingerprint << '|' << e.principal << '|' << e.tenant << '|'
-               << e.mode << '|' << e.param_digest << '|' << e.outcome << '|'
+               << e.mode << '|';
+            if (include_sig_alg) os << e.sig_alg << '|';
+            os << e.param_digest << '|' << e.outcome << '|'
                << e.rows << '|' << e.duration_us << '|' << (e.is_checkpoint ? '1' : '0') << '|'
                << e.prev_hash;
             return os.str();
@@ -202,6 +216,7 @@ namespace orm::security {
                << ",\"principal\":\"" << json_escape(e.principal) << "\""
                << ",\"tenant\":\"" << json_escape(e.tenant) << "\""
                << ",\"mode\":\"" << json_escape(e.mode) << "\""
+               << ",\"sig_alg\":\"" << json_escape(e.sig_alg) << "\""
                << ",\"param_digest\":\"" << json_escape(e.param_digest) << "\""
                << ",\"outcome\":\"" << json_escape(e.outcome) << "\""
                << ",\"rows\":" << e.rows
@@ -258,12 +273,13 @@ namespace orm::security {
                 in.remove_prefix(1);
         }
 
-        [[nodiscard]] inline bool parse_entry_json(std::string_view line, AuditEntry& e)
+        [[nodiscard]] inline bool parse_entry_json(std::string_view line, AuditEntry& e, bool* saw_sig_alg = nullptr)
         {
             skip_ws(line);
             if (line.empty() || line.front() != '{') return false;
             line.remove_prefix(1);
             std::size_t seen = 0;
+            bool has_sig_alg = false;
             while (true)
             {
                 skip_ws(line);
@@ -272,7 +288,19 @@ namespace orm::security {
                 {
                     line.remove_prefix(1);
                     skip_ws(line);
-                    return line.empty() && seen >= 16;
+                    if (!line.empty()) return false;
+                    if (seen >= 17 && has_sig_alg)
+                    {
+                        if (saw_sig_alg) *saw_sig_alg = true;
+                        return true;
+                    }
+                    if (seen == 16 && !has_sig_alg)
+                    {
+                        e.sig_alg = "Ed25519";
+                        if (saw_sig_alg) *saw_sig_alg = false;
+                        return true;
+                    }
+                    return false;
                 }
                 if (seen > 0)
                 {
@@ -323,6 +351,7 @@ namespace orm::security {
                 else if (key == "principal")    ok = parse_json_str(line, e.principal);
                 else if (key == "tenant")       ok = parse_json_str(line, e.tenant);
                 else if (key == "mode")         ok = parse_json_str(line, e.mode);
+                else if (key == "sig_alg")      { ok = parse_json_str(line, e.sig_alg); has_sig_alg = ok; }
                 else if (key == "param_digest") ok = parse_json_str(line, e.param_digest);
                 else if (key == "outcome")      ok = parse_json_str(line, e.outcome);
                 else if (key == "prev_hash")    ok = parse_json_str(line, e.prev_hash);
@@ -340,6 +369,7 @@ namespace orm::security {
             if (line.empty() || line.front() != '{') return false;
             line.remove_prefix(1);
             std::size_t seen = 0;
+            bool has_sig_alg = false;
             while (true)
             {
                 skip_ws(line);
@@ -348,7 +378,14 @@ namespace orm::security {
                 {
                     line.remove_prefix(1);
                     skip_ws(line);
-                    return line.empty() && seen == 3;
+                    if (!line.empty()) return false;
+                    if (seen == 4 && has_sig_alg) return true;
+                    if (seen == 3 && !has_sig_alg)
+                    {
+                        a.sig_alg = "Ed25519";
+                        return true;
+                    }
+                    return false;
                 }
                 if (seen > 0)
                 {
@@ -374,6 +411,11 @@ namespace orm::security {
                 else if (key == "entry_hash")
                 {
                     if (!parse_json_str(line, a.entry_hash)) return false;
+                }
+                else if (key == "sig_alg")
+                {
+                    if (!parse_json_str(line, a.sig_alg)) return false;
+                    has_sig_alg = true;
                 }
                 else if (key == "sig_b64")
                 {
@@ -511,16 +553,19 @@ namespace orm::security {
     {
     public:
         AuditLogger(std::shared_ptr<AuditSink> sink,
-                    std::string ed25519_private_pem,
+                    std::string private_pem,
                     audit_signing_mode mode = audit_signing_mode::checkpoint_batched,
-                    std::uint64_t checkpoint_interval = 64)
+                    std::uint64_t checkpoint_interval = 64,
+                    sig_alg alg = default_sig_alg())
             : sink_(std::move(sink)),
-              priv_pem_(std::move(ed25519_private_pem)),
+              priv_pem_(std::move(private_pem)),
+              alg_(alg),
               mode_(mode),
               checkpoint_interval_(checkpoint_interval == 0 ? 1 : checkpoint_interval),
               prev_hash_(64, '0') {}
 
         [[nodiscard]] std::uint64_t next_seq() const noexcept { return seq_; }
+        [[nodiscard]] sig_alg algorithm() const noexcept { return alg_; }
 
         AuditEntry append(AuditEntry e)
         {
@@ -530,14 +575,15 @@ namespace orm::security {
                 std::chrono::duration_cast<std::chrono::nanoseconds>(
                     std::chrono::system_clock::now().time_since_epoch()).count());
             e.mode = (mode_ == audit_signing_mode::per_entry) ? "per_entry" : "checkpoint_batched";
+            e.sig_alg = std::string(sig_alg_name(alg_));
             e.prev_hash = prev_hash_;
             const bool should_sign = (mode_ == audit_signing_mode::per_entry) ||
                                      e.is_checkpoint ||
                                      (((seq_ + 1) % checkpoint_interval_) == 0);
             if (should_sign) e.is_checkpoint = true;
-            e.entry_hash = sha256_hex(audit_detail::canonical_body(e));
+            e.entry_hash = sha256_hex(audit_detail::canonical_body(e, true));
             if (should_sign)
-                e.sig_b64 = ed25519_sign_b64(priv_pem_, e.entry_hash);
+                e.sig_b64 = sign_b64(alg_, priv_pem_, e.entry_hash);
             sink_->write_line(audit_detail::entry_to_json(e));
             if (should_sign) sink_->flush();
 
@@ -567,12 +613,13 @@ namespace orm::security {
                 cp.is_checkpoint = true;
                 tip = append(std::move(cp));
             }
-            AuditAnchor a{tip.seq, tip.entry_hash, tip.sig_b64};
+            AuditAnchor a{tip.seq, tip.entry_hash, tip.sig_alg, tip.sig_b64};
             if (!path.empty())
             {
                 std::ofstream out(path, std::ios::binary | std::ios::trunc);
                 out << "{\"seq\":" << a.seq
                     << ",\"entry_hash\":\"" << audit_detail::json_escape(a.entry_hash) << "\""
+                    << ",\"sig_alg\":\"" << audit_detail::json_escape(a.sig_alg) << "\""
                     << ",\"sig_b64\":\"" << audit_detail::json_escape(a.sig_b64) << "\"}\n";
             }
             return a;
@@ -582,6 +629,7 @@ namespace orm::security {
         std::mutex                 mu_;
         std::shared_ptr<AuditSink> sink_;
         std::string                priv_pem_;
+        sig_alg                    alg_;
         audit_signing_mode         mode_;
         std::uint64_t              checkpoint_interval_;
         std::uint64_t              seq_ = 0;
@@ -593,7 +641,8 @@ namespace orm::security {
     [[nodiscard]] inline AuditVerifyResult verify_audit_log(
         std::istream& jsonl,
         std::string_view public_pem,
-        std::optional<AuditAnchor> anchor = std::nullopt)
+        std::optional<AuditAnchor> anchor = std::nullopt,
+        AuditVerifyOptions opts = {})
     {
         AuditVerifyResult res;
         std::string expected_prev(64, '0');
@@ -602,13 +651,46 @@ namespace orm::security {
         std::string last_hash;
         std::uint64_t last_seq = 0;
         bool saw_any = false;
-        std::vector<std::uint64_t> seen_seqs;
+
+        auto record_alg = [&](const std::string& name) {
+            for (const auto& existing : res.algorithms_seen)
+                if (existing == name) return;
+            res.algorithms_seen.push_back(name);
+        };
+
+        auto check_alg_policy = [&](std::string_view alg_str, std::uint64_t seq, std::optional<sig_alg>& out_alg) -> bool {
+            const auto parsed = parse_sig_alg(alg_str);
+            if (!parsed)
+            {
+                res.status = AuditVerifyStatus::disallowed_algorithm;
+                res.failed_seq = seq;
+                res.reason = "unknown signature algorithm '" + std::string(alg_str) + "'";
+                return false;
+            }
+            if (opts.require_pqc_only && !is_pqc_sig_alg(*parsed))
+            {
+                res.status = AuditVerifyStatus::disallowed_algorithm;
+                res.failed_seq = seq;
+                res.reason = "algorithm '" + std::string(alg_str) + "' rejected by pqc-only policy";
+                return false;
+            }
+            if (!opts.allow_legacy_ed25519 && *parsed == sig_alg::ed25519)
+            {
+                res.status = AuditVerifyStatus::disallowed_algorithm;
+                res.failed_seq = seq;
+                res.reason = "legacy Ed25519 signature rejected by verifier policy";
+                return false;
+            }
+            out_alg = *parsed;
+            return true;
+        };
 
         while (std::getline(jsonl, line))
         {
             if (line.empty() || line == "\r") continue;
             AuditEntry e;
-            if (!audit_detail::parse_entry_json(line, e))
+            bool saw_sig_alg = false;
+            if (!audit_detail::parse_entry_json(line, e, &saw_sig_alg))
             {
                 res.status = AuditVerifyStatus::malformed_json;
                 res.failed_seq = expected_seq;
@@ -619,7 +701,6 @@ namespace orm::security {
 
             if (e.seq != expected_seq)
             {
-                // Distinguish out-of-order (seen a higher seq before a lower seq) from deletion/insertion.
                 if (e.seq < expected_seq)
                     res.status = AuditVerifyStatus::reordered_entry;
                 else
@@ -637,7 +718,11 @@ namespace orm::security {
                 return res;
             }
 
-            const std::string recomputed = sha256_hex(audit_detail::canonical_body(e));
+            std::optional<sig_alg> entry_alg;
+            if (!check_alg_policy(e.sig_alg, e.seq, entry_alg))
+                return res;
+
+            const std::string recomputed = sha256_hex(audit_detail::canonical_body(e, saw_sig_alg));
             if (recomputed != e.entry_hash)
             {
                 res.status = AuditVerifyStatus::modified_entry;
@@ -648,13 +733,15 @@ namespace orm::security {
 
             if (e.mode == "per_entry" || e.is_checkpoint || !e.sig_b64.empty())
             {
-                if (e.sig_b64.empty() || !ed25519_verify_b64(public_pem, e.entry_hash, e.sig_b64))
+                if (e.sig_b64.empty() || !verify_b64(*entry_alg, public_pem, e.entry_hash, e.sig_b64))
                 {
                     res.status = AuditVerifyStatus::invalid_signature;
                     res.failed_seq = e.seq;
-                    res.reason = "Ed25519 signature verification failed at seq " + std::to_string(e.seq);
+                    res.reason = std::string(sig_alg_name(*entry_alg)) +
+                                 " signature verification failed at seq " + std::to_string(e.seq);
                     return res;
                 }
+                record_alg(std::string(sig_alg_name(*entry_alg)));
             }
 
             expected_prev = e.entry_hash;
@@ -666,13 +753,17 @@ namespace orm::security {
 
         if (anchor.has_value())
         {
-            if (!ed25519_verify_b64(public_pem, anchor->entry_hash, anchor->sig_b64))
+            std::optional<sig_alg> anchor_alg;
+            if (!check_alg_policy(anchor->sig_alg, anchor->seq, anchor_alg))
+                return res;
+            if (!verify_b64(*anchor_alg, public_pem, anchor->entry_hash, anchor->sig_b64))
             {
                 res.status = AuditVerifyStatus::invalid_signature;
                 res.failed_seq = anchor->seq;
-                res.reason = "anchor Ed25519 signature invalid";
+                res.reason = "anchor " + std::string(sig_alg_name(*anchor_alg)) + " signature invalid";
                 return res;
             }
+            record_alg(std::string(sig_alg_name(*anchor_alg)));
             if (!saw_any || last_seq < anchor->seq)
             {
                 res.status = AuditVerifyStatus::truncated_tail;

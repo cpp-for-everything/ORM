@@ -50,9 +50,11 @@ MongoDB, Redis и Neo4j. При Cassandra той не е компрометир�
 миграции; както и четирислойна защита в дълбочина (\code{hardened\_db}),
 включваща контрол на достъпа и изолация по наемател, клиентско
 \textit{AES-256-GCM} шифриране с \textit{AAD} и \textit{HKDF} слепи индекси, и
-устойчив на подправяне одитен дневник с \textit{Ed25519} и офлайн проверител,
-проверена със 104 теста, над 21 милиона изпълнения с \textit{libFuzzer} и
-аблационни измервания.
+устойчив на подправяне одитен дневник с алгоритмична гъвкавост
+(\textit{ML-DSA-65} по FIPS~204 по подразбиране, \textit{Ed448} мост до 2028~г.
+и \textit{Ed25519} само за проверка на стари дневници) и офлайн проверител,
+проверена със 108 теста, над 20 милиона изпълнения с \textit{libFuzzer} и
+аблационни измервания по латентност и обем на дневника.
 
 \bigskip
 \noindent\textbf{Ключови думи:} инжекционни атаки, предотвратяване на
@@ -106,9 +108,10 @@ tenant scoping, and dropped explicit \code{JOIN} clauses on SQLite); the
 boundary of the guarantee for lists and schema operations; and a four-layer
 defense-in-depth facade (\code{hardened\_db}) adding compile-time/runtime RBAC
 and tenant isolation, client-side \textit{AES-256-GCM} encryption with
-\textit{AAD} and \textit{HKDF} blind indexes, and a tamper-evident
-\textit{Ed25519}-signed forensic audit ledger with an offline verifier,
-evaluated with 104 tests, over 21 million \textit{libFuzzer} executions, and
+\textit{AAD} and \textit{HKDF} blind indexes, and a tamper-evident forensic audit ledger with algorithm-agile signing
+(\textit{ML-DSA-65} FIPS~204 default, \textit{Ed448} bridge through 2028, and
+legacy \textit{Ed25519} verify-only) and an offline verifier, evaluated with 108
+tests, over 20 million \textit{libFuzzer} executions, and latency and log-size
 ablation benchmarks.
 
 \bigskip

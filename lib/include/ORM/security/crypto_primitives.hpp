@@ -1,7 +1,8 @@
 #pragma once
 // Layer 3: OpenSSL 3+ EVP cryptographic primitives for client-side AEAD field
-// encryption, HKDF-SHA256 subkey separation, blind indexes, and SHA-256/Ed25519
-// helpers shared with Layer 4.
+// encryption, HKDF-SHA256 subkey separation, blind indexes, and SHA-256 /
+// algorithm-agile signing helpers (ML-DSA-65, Ed448, legacy Ed25519) shared with
+// Layer 4.
 //
 // Envelope format (UTF-8 text, portable across all 7 backends):
 //   v1:<key_id>:<base64(nonce12 || ciphertext || tag16)>
@@ -415,65 +416,141 @@ namespace orm::security {
         return crypto_detail::to_hex(out);
     }
 
-    // ── Ed25519 signing / verification helpers (used by Layer 4) ──────────────
-    struct Ed25519Keypair
+    // ── Algorithm-agile signing / verification helpers (used by Layer 4) ──────
+    // NIST Dec 30, 2026 accelerated transition timelines:
+    //   - ML-DSA-65 (FIPS 204): default on OpenSSL >= 3.5.0.
+    //   - Ed448: interim bridge acceptable through 2028 on OpenSSL < 3.5.0.
+    //   - Ed25519: deprecated, disallowed for new signatures after 2027-12-31;
+    //     retained strictly for legacy verification and ablation baselines.
+#if OPENSSL_VERSION_NUMBER >= 0x30500000L
+    inline constexpr bool kHasMlDsa65 = true;
+#else
+    inline constexpr bool kHasMlDsa65 = false;
+#endif
+
+    enum class sig_alg
     {
+        ml_dsa_65,
+        ed448,
+        ed25519
+    };
+
+    [[nodiscard]] inline constexpr std::string_view sig_alg_name(sig_alg alg) noexcept
+    {
+        switch (alg)
+        {
+            case sig_alg::ml_dsa_65: return "ML-DSA-65";
+            case sig_alg::ed448:     return "Ed448";
+            case sig_alg::ed25519:   return "Ed25519";
+        }
+        return "UNKNOWN";
+    }
+
+    [[nodiscard]] inline constexpr const char* ossl_sig_alg_name(sig_alg alg) noexcept
+    {
+        switch (alg)
+        {
+            case sig_alg::ml_dsa_65: return "ML-DSA-65";
+            case sig_alg::ed448:     return "ED448";
+            case sig_alg::ed25519:   return "ED25519";
+        }
+        return "";
+    }
+
+    [[nodiscard]] inline std::optional<sig_alg> parse_sig_alg(std::string_view s) noexcept
+    {
+        if (s == "ML-DSA-65") return sig_alg::ml_dsa_65;
+        if (s == "Ed448")     return sig_alg::ed448;
+        if (s == "Ed25519")   return sig_alg::ed25519;
+        return std::nullopt;
+    }
+
+    [[nodiscard]] inline constexpr bool is_pqc_sig_alg(sig_alg alg) noexcept
+    {
+        return alg == sig_alg::ml_dsa_65;
+    }
+
+    [[nodiscard]] inline constexpr sig_alg default_sig_alg() noexcept
+    {
+        return kHasMlDsa65 ? sig_alg::ml_dsa_65 : sig_alg::ed448;
+    }
+
+    struct SigningKeypair
+    {
+        sig_alg     alg = default_sig_alg();
         std::string private_pem;
         std::string public_pem;
     };
 
-    [[nodiscard]] inline Ed25519Keypair generate_ed25519_keypair()
+    [[nodiscard]] inline SigningKeypair generate_signing_keypair(sig_alg alg = default_sig_alg())
     {
-        crypto_detail::PkeyCtxPtr kctx{EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, nullptr)};
-        if (!kctx || EVP_PKEY_keygen_init(kctx.get()) != 1)
-            throw crypto_error("orm::crypto: Ed25519 keygen init failed");
-        EVP_PKEY* raw = nullptr;
-        if (EVP_PKEY_keygen(kctx.get(), &raw) != 1)
-            throw crypto_error("orm::crypto: Ed25519 keygen failed");
-        crypto_detail::PkeyPtr pkey{raw};
+        if (alg == sig_alg::ml_dsa_65 && !kHasMlDsa65)
+            throw crypto_error("orm::crypto: ML-DSA-65 requires OpenSSL >= 3.5.0");
+
+        crypto_detail::PkeyPtr pkey{EVP_PKEY_Q_keygen(nullptr, nullptr, ossl_sig_alg_name(alg))};
+        if (!pkey)
+            throw crypto_error(std::string("orm::crypto: keygen failed for ") +
+                               std::string(sig_alg_name(alg)));
 
         crypto_detail::BioPtr priv_bio{BIO_new(BIO_s_mem())};
         crypto_detail::BioPtr pub_bio{BIO_new(BIO_s_mem())};
-        if (!PEM_write_bio_PrivateKey(priv_bio.get(), pkey.get(), nullptr, nullptr, 0, nullptr, nullptr) ||
+        if (!priv_bio || !pub_bio ||
+            !PEM_write_bio_PrivateKey(priv_bio.get(), pkey.get(), nullptr, nullptr, 0, nullptr, nullptr) ||
             !PEM_write_bio_PUBKEY(pub_bio.get(), pkey.get()))
-            throw crypto_error("orm::crypto: Ed25519 PEM export failed");
+            throw crypto_error(std::string("orm::crypto: PEM export failed for ") +
+                               std::string(sig_alg_name(alg)));
 
         auto drain = [](BIO* b) {
             BUF_MEM* mem = nullptr;
             BIO_get_mem_ptr(b, &mem);
             return std::string(mem->data, mem->length);
         };
-        return {drain(priv_bio.get()), drain(pub_bio.get())};
+        return {alg, drain(priv_bio.get()), drain(pub_bio.get())};
     }
 
-    [[nodiscard]] inline std::string ed25519_sign_b64(std::string_view private_pem,
-                                                      std::string_view message)
+    [[nodiscard]] inline std::string sign_b64(sig_alg alg,
+                                              std::string_view private_pem,
+                                              std::string_view message)
     {
+        if (alg == sig_alg::ml_dsa_65 && !kHasMlDsa65)
+            throw crypto_error("orm::crypto: ML-DSA-65 requires OpenSSL >= 3.5.0");
+
         crypto_detail::BioPtr bio{BIO_new_mem_buf(private_pem.data(), static_cast<int>(private_pem.size()))};
         crypto_detail::PkeyPtr pkey{PEM_read_bio_PrivateKey(bio.get(), nullptr, nullptr, nullptr)};
-        if (!pkey) throw crypto_error("orm::crypto: failed to load Ed25519 private key");
+        if (!pkey)
+            throw crypto_error(std::string("orm::crypto: failed to load private key for ") +
+                               std::string(sig_alg_name(alg)));
+        if (EVP_PKEY_is_a(pkey.get(), ossl_sig_alg_name(alg)) != 1)
+            throw crypto_error(std::string("orm::crypto: private key algorithm mismatch for ") +
+                               std::string(sig_alg_name(alg)));
 
         crypto_detail::MdCtxPtr mctx{EVP_MD_CTX_new()};
-        if (!mctx || EVP_DigestSignInit(mctx.get(), nullptr, nullptr, nullptr, pkey.get()) != 1)
-            throw crypto_error("orm::crypto: Ed25519 sign init failed");
+        if (!mctx || EVP_DigestSignInit_ex(mctx.get(), nullptr, nullptr, nullptr, nullptr, pkey.get(), nullptr) != 1)
+            throw crypto_error(std::string("orm::crypto: sign init failed for ") +
+                               std::string(sig_alg_name(alg)));
         std::size_t sig_len = 0;
         if (EVP_DigestSign(mctx.get(), nullptr, &sig_len,
                            reinterpret_cast<const unsigned char*>(message.data()),
                            message.size()) != 1)
-            throw crypto_error("orm::crypto: Ed25519 sign size failed");
+            throw crypto_error(std::string("orm::crypto: sign size failed for ") +
+                               std::string(sig_alg_name(alg)));
         std::vector<std::uint8_t> sig(sig_len);
         if (EVP_DigestSign(mctx.get(), sig.data(), &sig_len,
                            reinterpret_cast<const unsigned char*>(message.data()),
                            message.size()) != 1)
-            throw crypto_error("orm::crypto: Ed25519 sign failed");
+            throw crypto_error(std::string("orm::crypto: sign failed for ") +
+                               std::string(sig_alg_name(alg)));
         sig.resize(sig_len);
         return crypto_detail::base64_encode(sig);
     }
 
-    [[nodiscard]] inline bool ed25519_verify_b64(std::string_view public_pem,
-                                                 std::string_view message,
-                                                 std::string_view sig_b64) noexcept
+    [[nodiscard]] inline bool verify_b64(sig_alg alg,
+                                         std::string_view public_pem,
+                                         std::string_view message,
+                                         std::string_view sig_b64) noexcept
     {
+        if (alg == sig_alg::ml_dsa_65 && !kHasMlDsa65)
+            return false;
         try
         {
             const std::vector<std::uint8_t> sig = crypto_detail::base64_decode(sig_b64);
@@ -481,8 +558,11 @@ namespace orm::security {
             if (!bio) return false;
             crypto_detail::PkeyPtr pkey{PEM_read_bio_PUBKEY(bio.get(), nullptr, nullptr, nullptr)};
             if (!pkey) return false;
+            // Enforce exact key type match to block algorithm confusion.
+            if (EVP_PKEY_is_a(pkey.get(), ossl_sig_alg_name(alg)) != 1) return false;
+
             crypto_detail::MdCtxPtr mctx{EVP_MD_CTX_new()};
-            if (!mctx || EVP_DigestVerifyInit(mctx.get(), nullptr, nullptr, nullptr, pkey.get()) != 1)
+            if (!mctx || EVP_DigestVerifyInit_ex(mctx.get(), nullptr, nullptr, nullptr, nullptr, pkey.get(), nullptr) != 1)
                 return false;
             return EVP_DigestVerify(
                        mctx.get(), sig.data(), sig.size(),
@@ -493,6 +573,32 @@ namespace orm::security {
         {
             return false;
         }
+    }
+
+    // Legacy Ed25519 wrappers retained for backward compatibility and ablation.
+    struct Ed25519Keypair
+    {
+        std::string private_pem;
+        std::string public_pem;
+    };
+
+    [[nodiscard]] inline Ed25519Keypair generate_ed25519_keypair()
+    {
+        auto kp = generate_signing_keypair(sig_alg::ed25519);
+        return {std::move(kp.private_pem), std::move(kp.public_pem)};
+    }
+
+    [[nodiscard]] inline std::string ed25519_sign_b64(std::string_view private_pem,
+                                                      std::string_view message)
+    {
+        return sign_b64(sig_alg::ed25519, private_pem, message);
+    }
+
+    [[nodiscard]] inline bool ed25519_verify_b64(std::string_view public_pem,
+                                                 std::string_view message,
+                                                 std::string_view sig_b64) noexcept
+    {
+        return verify_b64(sig_alg::ed25519, public_pem, message, sig_b64);
     }
 
 } // namespace orm::security

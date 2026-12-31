@@ -23,8 +23,11 @@ controls?
   `KeyProvider`/`InMemoryKeyring`, HKDF-SHA256 subkey separation, HMAC-SHA256 blind indexes, and
   compile-time rejection of invalid/leaky predicates on ciphertext.
 - **Layer 4 (`audited_db` + `orm_audit_verify`):** Canonical compile-time query fingerprints,
-  zero-PII salted SHA-256 parameter digests, SHA-256 hash chain, configurable Ed25519 signing
-  (`per_entry` or `checkpoint_batched`), external root anchor export, and offline CLI verifier.
+  zero-PII salted SHA-256 parameter digests, SHA-256 hash chain, algorithm-agile signing aligned
+  with NIST's December 30, 2026 transition timelines (`ML-DSA-65` FIPS 204 default on OpenSSL >= 3.5,
+  `Ed448` interim bridge on OpenSSL < 3.5, legacy `Ed25519` verify-only), `sig_alg` bound inside
+  the canonical body + `EVP_PKEY_is_a` anti-confusion check, external root anchor export, and
+  offline CLI verifier (`--pqc-only`, `--reject-legacy-ed25519`, exit codes 10 to 16).
 
 ## Defects discovered and fixed
 
@@ -39,9 +42,9 @@ controls?
 
 ## Verified empirical results
 
-- **Local suite (macOS, AppleClang 21, LLVM Clang, OpenSSL 3.6.4, SQLite 3.54.0):** 104/104
-  `security` tests pass (46 compile checks, Layers 1 to 4 SQLite tests, audit tamper tests, fuzz
-  seed replay).
+- **Local suite (macOS, AppleClang 21, LLVM Clang, OpenSSL 3.6.4, SQLite 3.54.0):** 108/108
+  `security` tests pass (46 compile checks, Layers 1 to 4 SQLite tests, `ML-DSA-65`/`Ed448`/legacy
+  `Ed25519` + algorithm-confusion audit tests, fuzz seed replay).
 - **SQLite Layer 1 extensions:** blind oracle 5/5 naive compromised vs. 0/5 ORM; multi-shape
   (`UPDATE`/`DELETE`/`JOIN`) 66 pairs, 8 naive compromised vs. 0/66 ORM; migration differential
   140 runs (22 SQL corpus, 5 identifier corpus, 8 constructed), 7 naive compromised vs. 140 refused.
@@ -58,19 +61,23 @@ controls?
 - **libFuzzer (60s/target, ASan + UBSan):**
   - `ddl_allowlist`: 2,336,199 execs (38,298/s), 94 corpus files, 0 crashes.
   - `aead_envelope`: 4,402,586 execs (72,173/s), 150 corpus files, 0 crashes.
-  - `audit_verifier`: 14,694,614 execs (240,895/s), 361 corpus files, 0 crashes.
-- **Ablation latency (SQLite in-memory, 1,000 iters, microseconds):**
-  - L1 baseline: median 1.54 (p99 2.00)
-  - L1+L2 compile-time: median 1.50 (p99 1.62)
-  - L1+L2 runtime policy: median 1.50 (p99 1.62)
-  - L1+L3 AEAD + blind index: median 6.46 (p99 8.12)
-  - L1+L4 audit batched (N=64): median 5.17 (p99 51.29)
-  - L1+L4 audit per-entry: median 48.29 (p99 67.46)
-  - Full `hardened_db` batched (N=64): median 9.42 (p99 51.83)
-  - Full `hardened_db` per-entry: median 51.88 (p99 70.88)
-- **Compile-time overhead (20 queries, median of 3 runs):**
+  - `audit_verifier`: 13,349,174 execs (218,838/s), 376 corpus files, 0 crashes (`ML-DSA-65`, `Ed448`, legacy `Ed25519`, policy flags).
+- **Ablation latency & log size (SQLite in-memory, 1,000 iters, microseconds, bytes per 1,000 entries):**
+  - L1 baseline: median 1.67 (p99 2.04)
+  - L1+L2 compile-time: median 1.62 (p99 2.25)
+  - L1+L2 runtime policy: median 1.58 (p99 2.04)
+  - L1+L3 AEAD + blind index: median 6.58 (p99 8.33)
+  - L1+L4 `Ed25519` batched (N=64) / per-entry: 5.29 (p99 51.79, 564 KB/1k) / 49.04 (p99 76.50, 641 KB/1k)
+  - L1+L4 `Ed448` batched (N=64) / per-entry: 5.33 (p99 85.50, 563 KB/1k) / 82.88 (p99 110.92, 703 KB/1k)
+  - L1+L4 `ML-DSA-65` batched (N=64) / per-entry: 5.21 (p99 357.79, 633 KB/1k) / 465.54 (IQR 320.00, p99 1,585.71, 4,967 KB/1k)
+  - Full `hardened_db` (`ML-DSA-65`) batched (N=64): median 9.50 (p99 410.17, 621 KB/1k)
+  - Full `hardened_db` (`ML-DSA-65`) per-entry: median 461.75 (IQR 324.63, p99 1,635.58, 4,955 KB/1k)
+  - Checkpoint batching (`N=64`) cuts `ML-DSA-65` median latency **48.6x** and log size **8.0x**.
+- **Compile-time overhead (20 queries, median of 3 runs, prior quiet-CPU baseline):**
   - AppleClang: 0.836 s / 185.7 MB (L1), 0.782 s / 189.7 MB (L1+L2), 0.986 s / 211.2 MB (L1-L4)
   - LLVM Clang: 0.965 s / 261.4 MB (L1), 0.969 s / 275.2 MB (L1+L2), 1.203 s / 296.6 MB (L1-L4)
+  - Note: post-PQC re-run executed under high external host load (load average 88 to 105); peak RSS remained unchanged (176 to 211 MB AppleClang, 262 to 295 MB LLVM Clang). Re-run when host is idle for refreshed wall-clock figures.
+- **OpenSSL 3.0.13 `Ed448` fallback verification (clean `ubuntu:24.04` Docker container, GCC 13.3, OpenSSL 3.0.13, 31 Dec 2026):** 12/12 Layer 4, hardened E2E, and fuzz-replay tests passed (including `Ed448BridgeAndPqcOnlyRejection`, `LegacyEd25519VerifyAndRejectPolicy`, and `DetectsAlgorithmConfusionDowngrade`), `orm_audit_verify --pqc-only --reject-legacy-ed25519` returned exit 15 on malformed JSONL, and `bench_security_layers` executed the `Full_hardened_ed448_*` fallback path.
 
 ## Two Q1/Q2 research paper candidates for Orch (Track B policy)
 

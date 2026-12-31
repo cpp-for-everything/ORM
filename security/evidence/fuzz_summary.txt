@@ -5,4 +5,4 @@ sanitizer_findings: 0
 
 target ddl_allowlist: executions=2336199 avg_exec_per_sec=38298 cov=316 ft=649 corpus_files=94 crashes=0
 target aead_envelope: executions=4402586 avg_exec_per_sec=72173 cov=357 ft=968 corpus_files=150 crashes=0
-target audit_verifier: executions=14694614 avg_exec_per_sec=240895 cov=421 ft=1840 corpus_files=361 crashes=0
+target audit_verifier: executions=13349174 avg_exec_per_sec=218838 corpus_files=376 crashes=0 (ML-DSA-65, Ed448, legacy Ed25519 + policy flags)

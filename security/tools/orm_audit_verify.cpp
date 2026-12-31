@@ -1,17 +1,19 @@
 // Standalone offline forensic audit verifier CLI.
 //
 // Usage:
-//   orm_audit_verify --log <file.jsonl> --pubkey <ed25519_pub.pem> [--anchor <anchor.json>]
+//   orm_audit_verify --log <file.jsonl> --pubkey <pub.pem> [--anchor <anchor.json>]
+//                    [--pqc-only] [--reject-legacy-ed25519]
 //
 // Exit codes:
 //   0  valid ledger
 //   2  usage / I/O error
 //   10 modified entry hash mismatch
-//   11 invalid Ed25519 signature or wrong public key
+//   11 invalid signature or wrong public key
 //   12 sequence gap / deletion / insertion / prev_hash break
 //   13 reordered entry
 //   14 truncated tail relative to root anchor
 //   15 malformed JSONL / anchor
+//   16 disallowed or unknown signature algorithm
 #include "ORM/security/audit_log.hpp"
 #include <cstdio>
 #include <fstream>
@@ -34,21 +36,24 @@ namespace
 int main(int argc, char** argv)
 {
     std::string log_path, pub_path, anchor_path;
+    orm::security::AuditVerifyOptions opts;
     for (int i = 1; i < argc; ++i)
     {
         const std::string arg = argv[i];
         if (arg == "--log" && i + 1 < argc) log_path = argv[++i];
         else if (arg == "--pubkey" && i + 1 < argc) pub_path = argv[++i];
         else if (arg == "--anchor" && i + 1 < argc) anchor_path = argv[++i];
+        else if (arg == "--pqc-only") opts.require_pqc_only = true;
+        else if (arg == "--reject-legacy-ed25519") opts.allow_legacy_ed25519 = false;
         else
         {
-            std::fprintf(stderr, "usage: %s --log <file> --pubkey <pem> [--anchor <file>]\n", argv[0]);
+            std::fprintf(stderr, "usage: %s --log <file> --pubkey <pem> [--anchor <file>] [--pqc-only] [--reject-legacy-ed25519]\n", argv[0]);
             return 2;
         }
     }
     if (log_path.empty() || pub_path.empty())
     {
-        std::fprintf(stderr, "usage: %s --log <file> --pubkey <pem> [--anchor <file>]\n", argv[0]);
+        std::fprintf(stderr, "usage: %s --log <file> --pubkey <pem> [--anchor <file>] [--pqc-only] [--reject-legacy-ed25519]\n", argv[0]);
         return 2;
     }
 
@@ -71,11 +76,19 @@ int main(int argc, char** argv)
             anchor = a;
         }
 
-        const auto res = orm::security::verify_audit_log(log_in, pub_pem, anchor);
+        const auto res = orm::security::verify_audit_log(log_in, pub_pem, anchor, opts);
         if (res.status == orm::security::AuditVerifyStatus::ok)
         {
-            std::printf("OK: verified %llu entries\n",
-                        static_cast<unsigned long long>(res.entries_verified));
+            std::string algs;
+            for (std::size_t i = 0; i < res.algorithms_seen.size(); ++i)
+            {
+                if (i > 0) algs += ",";
+                algs += res.algorithms_seen[i];
+            }
+            if (algs.empty()) algs = "none";
+            std::printf("OK: verified %llu entries (sig_alg=%s)\n",
+                        static_cast<unsigned long long>(res.entries_verified),
+                        algs.c_str());
             return 0;
         }
         std::fprintf(stderr, "FAIL [%d] seq=%llu: %s\n",

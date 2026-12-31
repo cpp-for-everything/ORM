@@ -20,7 +20,7 @@ be used standalone or composed through `orm::security::hardened_db<DB, Principal
 | 1 | `orm::db` + `orm::migrate` | Structural query integrity across 7 heterogeneous backends; typed `IN`/`NOT IN` lists; allowlisted DDL | Compile time (queries), run time (DDL) |
 | 2 | `orm::security::secure_db` (`runtime_policy_db` comparison mode) | RBAC operation permissions, inline `orm::property` sensitivity gating, automatic conjunctive tenant scoping | Compile time (`secure_db`), run time (`runtime_policy_db`) |
 | 3 | `orm::security::crypto_db` | AES-256-GCM field encryption with domain-separated AAD (`table|column|tenant_id`), key rotation, HKDF-SHA256 blind indexes | Compile time (predicate rules), cryptographic run time |
-| 4 | `orm::security::audited_db` + `orm_audit_verify` | Canonical compile-time query fingerprints, zero-PII SHA-256 parameter digests, SHA-256 hash chain, Ed25519 signing (per-entry or checkpoint-batched), external root anchor | Compile time (fingerprints), cryptographic run time / offline |
+| 4 | `orm::security::audited_db` + `orm_audit_verify` | Canonical compile-time query fingerprints, zero-PII SHA-256 parameter digests, SHA-256 hash chain, algorithm-agile signing (`ML-DSA-65` default on OpenSSL >= 3.5, `Ed448` interim bridge on OpenSSL < 3.5, legacy `Ed25519` verify-only), external root anchor | Compile time (fingerprints), cryptographic run time / offline |
 
 ## Layer 1: Query syntax integrity
 
@@ -105,12 +105,25 @@ Wire hooks (duck-typed `.wire()`) are wired in SQLite, PostgreSQL, and MongoDB.
 - principal, tenant, outcome (`OK`, `ACCESS_DENIED`, `CRYPTO_ERROR`, `MIGRATION_REFUSED`, `ERROR`),
   row count, and duration,
 - SHA-256 hash chain (`prev_hash` -> `entry_hash`),
-- Ed25519 signature in either `per_entry` or `checkpoint_batched` mode (plus exportable root
-  anchor JSON).
+- algorithm-agile signing aligned with NIST's December 30, 2026 accelerated transition timelines:
+  - `ML-DSA-65` (FIPS 204): default on OpenSSL >= 3.5.0, acceptable across all horizons.
+  - `Ed448`: interim bridge on OpenSSL < 3.5.0 (acceptable through 2028, deprecated from 2029).
+  - `Ed25519`: deprecated now, disallowed for new signatures after December 31, 2027; retained
+    strictly for legacy verification and ablation baselines.
+- Each JSONL entry and anchor records `"sig_alg"` inside the hashed canonical body, and
+  `verify_b64` checks `EVP_PKEY_is_a` to block algorithm-confusion downgrades.
+- Signing supports `per_entry` or `checkpoint_batched` mode (plus exportable root anchor JSON).
+  Because `ML-DSA-65` signatures are 3,309 bytes (versus 64 bytes for `Ed25519`), batching at
+  `N = 64` reduces log size 8.0x (4.96 MB to 0.62 MB per 1,000 entries) and median latency 48.6x.
 
-The standalone offline verifier `orm_audit_verify` checks logs against an Ed25519 public key and
-optional anchor, returning distinct exit codes for modification (10), invalid signature (11),
-sequence/chain break (12), reordering (13), tail truncation (14), and malformed JSONL (15).
+Layer 3 (`AES-256-GCM`, `HKDF-SHA256`, `HMAC-SHA256`) is unaffected by the December 30, 2026
+NIST transition timelines.
+
+The standalone offline verifier `orm_audit_verify` checks logs against a public key and
+optional anchor, supports `--pqc-only` and `--reject-legacy-ed25519` policy flags, prints the
+verified algorithm list on success, and returns distinct exit codes for modification (10), invalid
+signature (11), sequence/chain break (12), reordering (13), tail truncation (14), malformed JSONL
+(15), and disallowed/unknown signature algorithm (16).
 
 ## Migrations and DDL
 
@@ -136,7 +149,7 @@ MySQL.
 
 ### Verified locally (macOS, AppleClang 21 + Homebrew LLVM Clang, OpenSSL 3.6.4, SQLite 3.54.0)
 
-- **104 of 104 `security` ctest cases pass:**
+- **108 of 108 `security` ctest cases pass:**
   - **46 compile checks** (including controls and named diagnostics across Layer 1, literal
     study, Layer 2 RBAC/tenant, and Layer 3 crypto predicates).
   - **SQLite Layer 1 differential:** 22 applicable payloads, 4 naive compromised, 0 ORM effects.
@@ -147,7 +160,8 @@ MySQL.
   - **Literal binding study:** `security/evidence/literal_binding_study.txt`.
   - **Layer 2 RBAC/tenant/OR-non-bypass SQLite suite:** 4/4 tests pass.
   - **Layer 3 AEAD/AAD-swap/key-rotation/blind-index SQLite suite:** 4/4 tests pass.
-  - **Layer 4 audit tamper suite + Hardened E2E SQLite suite:** 8/8 tests pass.
+  - **Layer 4 audit tamper suite (`ML-DSA-65`, `Ed448`, legacy `Ed25519`, algorithm-confusion
+    rejection, policy flags) + Hardened E2E SQLite suite:** 12/12 tests pass.
   - **Deterministic fuzz seed replay:** passes for all 3 runtime boundaries.
 - **Ablation benchmarks:** `security/evidence/benchmarks/ablation_sqlite.csv`,
   `compile_overhead_appleclang.csv`, `compile_overhead_llvm_clang.csv`.
@@ -181,7 +195,12 @@ server differentials, 3 migration differentials, and live PostgreSQL/MongoDB Lay
 - MariaDB 10.11.17: 148 runs, 3 naive compromised (constructed, incl. 1 second-order), 145 refused / 3 skipped.
 
 **Live Layers 2 to 4 end-to-end (`hardened_db`):**
-- `security.layers.postgresql`: **PASSED** (ciphertext-only storage, OR non-bypass, blind index, zero-PII Ed25519 audit).
-- `security.layers.mongodb`: **PASSED** (ciphertext-only storage, OR non-bypass, blind index, zero-PII Ed25519 audit).
+- `security.layers.postgresql`: **PASSED** (ciphertext-only storage, OR non-bypass, blind index, zero-PII audit).
+- `security.layers.mongodb`: **PASSED** (ciphertext-only storage, OR non-bypass, blind index, zero-PII audit).
+
+**OpenSSL 3.0.13 `Ed448` fallback verification (clean `ubuntu:24.04` Docker container, GCC 13.3, OpenSSL 3.0.13, December 31, 2026):**
+- **12 of 12** Layer 4, hardened E2E, and fuzz-replay tests **PASSED** (`HardenedE2ESQLite.AllFourLayersComposeCleanly`, all 10 `AuditTamper.*` tests including `Ed448BridgeAndPqcOnlyRejection`, `LegacyEd25519VerifyAndRejectPolicy`, and `DetectsAlgorithmConfusionDowngrade`, plus `security.fuzz.replay`).
+- `orm_audit_verify --pqc-only --reject-legacy-ed25519` smoke check returned exit code 15 on malformed JSONL.
+- `bench_security_layers` executed the `Full_hardened_ed448_{batched_64,per_entry}` fallback path cleanly.
 
 Full threat model analysis is in [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md).

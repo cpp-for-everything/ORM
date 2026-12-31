@@ -67,10 +67,10 @@ TEST(HardenedE2ESQLite, AllFourLayersComposeCleanly)
     k.fill(0x7A);
     kr.add_key("k1", k, true);
 
-    auto kp = orm::security::generate_ed25519_keypair();
+    auto kp = orm::security::generate_signing_keypair();
     auto sink = std::make_shared<orm::security::MemoryAuditSink>();
     auto logger = std::make_shared<orm::security::AuditLogger>(
-        sink, kp.private_pem, orm::security::audit_signing_mode::per_entry);
+        sink, kp.private_pem, orm::security::audit_signing_mode::per_entry, 64, kp.alg);
 
     orm::security::hardened_db<orm::SQLiteDB, TenantAdmin> db_a{c, kr, logger, "sqlite", "tenant-a"};
     orm::security::hardened_db<orm::SQLiteDB, TenantAdmin> db_b{c, kr, logger, "sqlite", "tenant-b"};
@@ -92,7 +92,7 @@ TEST(HardenedE2ESQLite, AllFourLayersComposeCleanly)
     // Tenant B querying the same email sees 0 rows (tenant-scoped blind index + tenant filter).
     EXPECT_TRUE(db_b.execute(q_sel, std::string("secret-alice@a.test")).to_vector().empty());
 
-    // Audit log contains zero plaintext PII and verifies cleanly against Ed25519 anchor.
+    // Audit log contains zero plaintext PII and verifies cleanly against default anchor (ML-DSA-65 or Ed448).
     const std::string jsonl = sink->to_jsonl();
     EXPECT_EQ(jsonl.find("secret-alice@a.test"), std::string::npos);
     const auto anchor = logger->write_anchor();

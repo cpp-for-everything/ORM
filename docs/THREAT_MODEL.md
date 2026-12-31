@@ -19,7 +19,9 @@ document states so explicitly.
    indexes. Swapping ciphertexts across columns, tables, or tenants fails closed.
 4. **Forensic integrity and non-repudiation of access logs (Layer 4).** An append-only audit ledger
    records canonical compile-time query fingerprints and salted parameter digests (zero raw PII),
-   chained with SHA-256 and signed with Ed25519 against an exportable root anchor.
+   chained with SHA-256 and signed with `ML-DSA-65` (FIPS 204 default on OpenSSL >= 3.5) or `Ed448`
+   (interim bridge on OpenSSL < 3.5, with legacy `Ed25519` verify-only) against an exportable root
+   anchor.
 
 ---
 
@@ -32,7 +34,7 @@ document states so explicitly.
 | L3 | Controls query structure (dynamic filters, raw query strings) | Layer 1 | Eliminated: query IR is a C++ type; `check_query_shape` rejects non-query types |
 | L4 | Authenticated low-clearance user or cross-tenant IDOR caller | Layer 2 | Eliminated at compile time in `secure_db`; enforced dynamically in `runtime_policy_db` |
 | L5 | Compromised database server, backup dump, or column/tenant swap attacker | Layer 3 | Mitigated by AES-256-GCM + domain-separated AAD + HKDF blind indexes; equality frequency leakage remains |
-| L6 | Post-incident log tamperer (modify, delete, insert, reorder, truncate tail) | Layer 4 | Detected by SHA-256 chain + Ed25519 signatures + external root anchor via `orm_audit_verify` |
+| L6 | Post-incident log tamperer (modify, delete, insert, reorder, truncate tail, downgrade `sig_alg`) | Layer 4 | Detected by SHA-256 chain + `sig_alg` in canonical body + `ML-DSA-65`/`Ed448` signatures (`EVP_PKEY_is_a` check) + external root anchor via `orm_audit_verify` |
 
 ---
 
@@ -95,11 +97,17 @@ document states so explicitly.
   text.
 - Parameter digests hash `orm-param-v1|<seq>|<serialized_params>` with SHA-256 so no raw PII or
   credentials enter the log.
-- SHA-256 hash chain + Ed25519 signatures (`per_entry` or `checkpoint_batched`, configurable
-  interval) + external root anchor export.
-- Offline CLI `orm_audit_verify` detects modification (10), invalid signature / wrong key (11),
-  deletion/insertion/chain break (12), reordering (13), tail truncation (14), and malformed JSONL
-  (15).
+- SHA-256 hash chain + algorithm-agile signing (`ML-DSA-65` default on OpenSSL >= 3.5, `Ed448`
+  bridge on OpenSSL < 3.5, legacy `Ed25519` verify-only) aligned with NIST's December 30, 2026
+  accelerated transition timelines. Supports `per_entry` or `checkpoint_batched` mode and external
+  root anchor export.
+- `sig_alg` is bound inside `canonical_body`, and `verify_b64` verifies `EVP_PKEY_is_a` matches the
+  declared algorithm to block algorithm-confusion downgrades.
+- Layer 3 (`AES-256-GCM`, `HKDF-SHA256`, `HMAC-SHA256`) is unaffected by the December 30, 2026
+  NIST transition timelines.
+- Offline CLI `orm_audit_verify` supports `--pqc-only` and `--reject-legacy-ed25519`, and detects
+  modification (10), invalid signature / wrong key (11), deletion/insertion/chain break (12),
+  reordering (13), tail truncation (14), malformed JSONL (15), and disallowed/unknown algorithm (16).
 
 ---
 

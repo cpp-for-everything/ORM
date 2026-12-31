@@ -49,8 +49,8 @@ def gen_tu(layer: int) -> str:
         body.append('orm::security::secure_db<Dummy, Admin> db{c, "t1"};')
     else:
         body.append('orm::security::InMemoryKeyring kr; orm::security::key_bytes k{}; kr.add_key("k1", k, true);')
-        body.append('auto kp = orm::security::generate_ed25519_keypair();')
-        body.append('auto log = std::make_shared<orm::security::AuditLogger>(std::make_shared<orm::security::MemoryAuditSink>(), kp.private_pem);')
+        body.append('auto kp = orm::security::generate_signing_keypair();')
+        body.append('auto log = std::make_shared<orm::security::AuditLogger>(std::make_shared<orm::security::MemoryAuditSink>(), kp.private_pem, orm::security::audit_signing_mode::checkpoint_batched, 64, kp.alg);')
         body.append('orm::security::hardened_db<Dummy, Admin> db{c, kr, log, "dummy", "t1"};')
     for i in range(20):
         body.append(

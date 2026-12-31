@@ -1,5 +1,5 @@
 // Live MongoDB verification of Layers 2 (RBAC + tenant isolation + OR non-bypass),
-// 3 (AES-256-GCM + AAD swap + blind index), and 4 (tamper-evident Ed25519 audit log).
+// 3 (AES-256-GCM + AAD swap + blind index), and 4 (tamper-evident ML-DSA-65/Ed448 audit log).
 #include "ORM/ORM.hpp"
 #include "ORM/db/connectors/MongoDB/mongodb_live.hpp"
 #include "ORM/security/hardened_db.hpp"
@@ -79,10 +79,10 @@ int main()
         orm::security::key_bytes k{};
         k.fill(0x6B);
         kr.add_key("k1", k, true);
-        auto kp = orm::security::generate_ed25519_keypair();
+        auto kp = orm::security::generate_signing_keypair();
         auto sink = std::make_shared<orm::security::MemoryAuditSink>();
         auto logger = std::make_shared<orm::security::AuditLogger>(
-            sink, kp.private_pem, orm::security::audit_signing_mode::per_entry);
+            sink, kp.private_pem, orm::security::audit_signing_mode::per_entry, 64, kp.alg);
 
         orm::security::hardened_db<orm::MongoDBLive, MgAdmin> db_a{conn, kr, logger, "mongodb", "tenant-a"};
         orm::security::hardened_db<orm::MongoDBLive, MgAdmin> db_b{conn, kr, logger, "mongodb", "tenant-b"};
@@ -126,7 +126,7 @@ int main()
         if (!db_b.execute(q_ix, std::string("mg-alice@a.test")).to_vector().empty())
             throw std::runtime_error("cross-tenant blind index leak on MongoDB");
 
-        // Verify Ed25519 audit ledger.
+        // Verify audit ledger.
         const std::string jsonl = sink->to_jsonl();
         if (jsonl.find("mg-alice@a.test") != std::string::npos)
             throw std::runtime_error("PII leaked into MongoDB audit log");
